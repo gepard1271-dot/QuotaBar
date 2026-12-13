@@ -303,7 +303,7 @@ namespace TaskbarQuota.Controls
                 };
                 RenderRows();
                 AnimateRender(isFirstReveal, providerSwitch: providerChanged);
-                ToolTipService.SetToolTip(this, $"{widgetName}: {result.Error ?? "Loading..."}");
+                ToolTipService.SetToolTip(this, $"{widgetName}: {result.Error ?? "Загрузка..."}");
                 return;
             }
 
@@ -343,7 +343,7 @@ namespace TaskbarQuota.Controls
                 RenderRows();
                 AnimateRender(isFirstReveal, providerSwitch: providerChanged);
                 var sourceText = result.Source.IsKnown ? $" {result.Source.ShortViaText}" : "";
-                ToolTipService.SetToolTip(this, $"{widgetName}{sourceText}: {result.Error ?? "Unavailable"}" +
+                ToolTipService.SetToolTip(this, $"{widgetName}{sourceText}: {result.Error ?? "Недоступно"}" +
                     WidgetUsageHistoryTooltipLine(result.History));
                 return;
             }
@@ -1032,7 +1032,7 @@ namespace TaskbarQuota.Controls
                 if (cost.Amount <= 0)
                     return string.Empty;
 
-                return $"\nCredits: {FormatCreditCount(cost.Amount)} remaining";
+                return $"\nКредиты: осталось {FormatCreditCount(cost.Amount)}";
             }
 
             return $"\n{cost.Label}: {cost.Display}";
@@ -1045,18 +1045,18 @@ namespace TaskbarQuota.Controls
 
             var tokens = FormatHistoryTokens(today.Tokens);
             if (today.EstimatedCostUsd is not { } cost)
-                return $"\nToday: {tokens} · cost unavailable";
+                return $"\nСегодня: {tokens} · стоимость недоступна";
 
             var estimateMarker = today.EstimateComplete ? string.Empty : "*";
-            return $"\nToday: ${cost:F2}{estimateMarker} estimated · {tokens}";
+            return $"\nСегодня: ~${cost:F2}{estimateMarker} · {tokens}";
         }
 
         private static string FormatHistoryTokens(ulong tokens)
         {
-            if (tokens >= 1_000_000_000) return $"{tokens / 1_000_000_000d:0.#}B tokens";
-            if (tokens >= 1_000_000) return $"{tokens / 1_000_000d:0.#}M tokens";
-            if (tokens >= 1_000) return $"{tokens / 1_000d:0.#}K tokens";
-            return $"{tokens:N0} tokens";
+            if (tokens >= 1_000_000_000) return $"{tokens / 1_000_000_000d:0.#} млрд токенов";
+            if (tokens >= 1_000_000) return $"{tokens / 1_000_000d:0.#} млн токенов";
+            if (tokens >= 1_000) return $"{tokens / 1_000d:0.#} тыс. токенов";
+            return $"{tokens:N0} токенов";
         }
 
         private static string WidgetResetCreditsTooltipLine(ResetCreditsSnapshot? resetCredits)
@@ -1066,10 +1066,10 @@ namespace TaskbarQuota.Controls
 
             var lines = new List<string>
             {
-                $"Reset Credits: {resetCredits.AvailableCount.ToString("N0", CultureInfo.InvariantCulture)} available",
+                $"Кредиты сброса: доступно {resetCredits.AvailableCount.ToString("N0", CultureInfo.InvariantCulture)}",
             };
             if (resetCredits.CachedAt is { } cachedAt)
-                lines.Add($"Couldn't refresh reset credits. Last confirmed at {cachedAt.ToLocalTime():g}.");
+                lines.Add($"Не удалось обновить кредиты сброса. Последние данные: {cachedAt.ToLocalTime():HH:mm}.");
 
             int shown = 0;
             for (int i = 0; i < resetCredits.Credits.Count && shown < 3; i++)
@@ -1077,12 +1077,12 @@ namespace TaskbarQuota.Controls
                 var credit = resetCredits.Credits[i];
                 string granted = FormatLocalDateTime(credit.GrantedAt);
                 string expires = FormatLocalDateTime(credit.ExpiresAt);
-                lines.Add($"Reset {shown + 1}: granted {granted}, expires {expires}");
+                lines.Add($"Сброс {shown + 1}: выдан {granted}, истекает {expires}");
                 shown++;
             }
 
             if (resetCredits.Credits.Count > shown)
-                lines.Add($"+{resetCredits.Credits.Count - shown} more reset credits");
+                lines.Add($"+ ещё {resetCredits.Credits.Count - shown} кредитов сброса");
 
             return "\n" + string.Join("\n", lines);
         }
@@ -1136,7 +1136,7 @@ namespace TaskbarQuota.Controls
 
             static string FormatWindow(string title, RateWindow window)
                 => $"{title}: {WindowDisplayValue(window)}" +
-                   (window.IsIncluded && window.ResetDescription is { } reset ? $" (resets {reset})" : "");
+                   (window.IsIncluded && window.ResetDescription is { } reset ? $" (сброс через {LocalizeResetTooltip(reset)})" : "");
         }
 
         private void OnWidgetSettingsChanged(object? sender, EventArgs e)
@@ -1394,6 +1394,166 @@ namespace TaskbarQuota.Controls
             return animation;
         }
 
+        private static bool IsSingleLineStreamerMode(WidgetDisplayMode mode, WidgetDensityMode density)
+            => mode == WidgetDisplayMode.PercentagesOnly && density == WidgetDensityMode.UltraCompact;
+
+        private static string SingleLineShortTag(WidgetUsageRow row, int index)
+        {
+            if (row.WindowMinutes == 300)
+                return "5H";
+            if (row.WindowMinutes == 10080)
+                return "W";
+            var lbl = row.Label ?? string.Empty;
+            if (lbl.Contains("5h", StringComparison.OrdinalIgnoreCase) || lbl.Contains("Session", StringComparison.OrdinalIgnoreCase))
+                return "5H";
+            if (lbl.Contains("Week", StringComparison.OrdinalIgnoreCase) || lbl.Contains("7d", StringComparison.OrdinalIgnoreCase))
+                return "W";
+            if (index == 0)
+                return "5H";
+            if (index == 1)
+                return "W";
+            return lbl;
+        }
+
+        private static string FormatRussianReset(string? resetDescription)
+        {
+            if (string.IsNullOrWhiteSpace(resetDescription))
+                return string.Empty;
+            var s = CompactResetDescription(resetDescription);
+            if (string.Equals(s, "now", StringComparison.OrdinalIgnoreCase))
+                return "0м";
+            return s.Replace("d", "д", StringComparison.Ordinal)
+                    .Replace("h", "ч", StringComparison.Ordinal)
+                    .Replace("m", "м", StringComparison.Ordinal);
+        }
+
+        private Brush SingleLinePercentBrush(double displayPercent, bool light)
+        {
+            double remaining = WidgetSettingsService.CurrentPercentageMode == PercentageDisplayMode.Remaining
+                ? displayPercent
+                : 100.0 - displayPercent;
+            if (remaining >= 50.0)
+                return new SolidColorBrush(light ? Color.FromArgb(255, 16, 138, 88) : Color.FromArgb(255, 52, 211, 153));
+            if (remaining >= 20.0)
+                return new SolidColorBrush(light ? Color.FromArgb(255, 180, 110, 0) : Color.FromArgb(255, 251, 191, 36));
+            return new SolidColorBrush(light ? Color.FromArgb(255, 200, 42, 42) : Color.FromArgb(255, 248, 113, 113));
+        }
+
+        private void RenderSingleLineStreamerStrip(IReadOnlyList<WidgetUsageRow> rows)
+        {
+            bool light = UseApplicationChromeColors
+                ? ThemeService.IsLightChrome(this)
+                : Interop.SystemInfos.IsSystemLightThemeUsed() == true;
+
+            Root.Padding = new Thickness(4, 2, 6, 2);
+            Panel.ColumnSpacing = 6;
+            IconColumn.Width = new GridLength(24);
+            BadgeHost.Width = 24;
+            BadgeHost.Height = 24;
+            BadgeGlyphBox.Width = 20;
+            BadgeGlyphBox.Height = 20;
+            Grid.SetColumn(BadgeHost, 0);
+
+            Panel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var strip = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Spacing = 0,
+            };
+
+            var tagBrush = new SolidColorBrush(light ? Color.FromArgb(215, 30, 36, 48) : Color.FromArgb(230, 203, 213, 225));
+            var timeBrush = new SolidColorBrush(light ? Color.FromArgb(235, 20, 24, 32) : Color.FromArgb(245, 236, 240, 246));
+            var sepBrush = new SolidColorBrush(light ? Color.FromArgb(120, 30, 36, 48) : Color.FromArgb(145, 148, 163, 184));
+            var ff = new FontFamily("Segoe UI Variable Text");
+
+            int shown = Math.Min(rows.Count, 3);
+            for (int i = 0; i < shown; i++)
+            {
+                var row = rows[i];
+                if (i > 0)
+                {
+                    strip.Children.Add(new TextBlock
+                    {
+                        Text = "|",
+                        FontFamily = ff,
+                        FontSize = 13,
+                        FontWeight = Microsoft.UI.Text.FontWeights.Normal,
+                        Foreground = sepBrush,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(7, 0, 7, 1),
+                    });
+                }
+
+                string tag = SingleLineShortTag(row, i);
+                if (!string.IsNullOrEmpty(tag))
+                {
+                    strip.Children.Add(new TextBlock
+                    {
+                        Text = tag,
+                        FontFamily = ff,
+                        FontSize = 13,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        Foreground = tagBrush,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 3, 0),
+                    });
+                }
+
+                strip.Children.Add(new TextBlock
+                {
+                    Text = row.Value,
+                    FontFamily = ff,
+                    FontSize = 13.5,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                    Foreground = SingleLinePercentBrush(row.Percent, light),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 5, 0),
+                });
+
+                string resetText = FormatRussianReset(row.ResetDescription);
+                if (!string.IsNullOrEmpty(resetText))
+                {
+                    strip.Children.Add(new TextBlock
+                    {
+                        Text = resetText,
+                        FontFamily = ff,
+                        FontSize = 12.5,
+                        FontWeight = Microsoft.UI.Text.FontWeights.Normal,
+                        Foreground = timeBrush,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    });
+                }
+            }
+
+            Grid.SetRow(strip, 0);
+            Grid.SetRowSpan(strip, MaxRowsPerGroup);
+            Grid.SetColumn(strip, 1);
+            Panel.Children.Add(strip);
+        }
+
+        private int CalculateSingleLineWidth(IReadOnlyList<WidgetUsageRow> rows)
+        {
+            double total = 24 + 6 + 4 + 6 + 6; // icon + col spacing + root padding + safety slack
+            int shown = Math.Min(rows.Count, 3);
+            for (int i = 0; i < shown; i++)
+            {
+                var row = rows[i];
+                if (i > 0)
+                    total += MeasureTextWidth("|", 13) + 14;
+                string tag = SingleLineShortTag(row, i);
+                if (!string.IsNullOrEmpty(tag))
+                    total += MeasureTextWidth(tag, 13) + 4;
+                total += MeasureTextWidth(row.Value, 14) + 6;
+                string resetText = FormatRussianReset(row.ResetDescription);
+                if (!string.IsNullOrEmpty(resetText))
+                    total += MeasureTextWidth(resetText, 13) + 2;
+            }
+            return (int)Math.Ceiling(total);
+        }
+
         private void RenderRows()
         {
             _alternateResetWidth = null;
@@ -1401,9 +1561,19 @@ namespace TaskbarQuota.Controls
             var density = WidgetSettingsService.CurrentDensity;
 
             ClearDynamicContent();
-            ConfigureStaticColumns(mode, density);
-
             var rows = CurrentRows();
+
+            if (IsSingleLineStreamerMode(mode, density))
+            {
+                ConfigureStaticColumns(mode, density);
+                RenderSingleLineStreamerStrip(rows);
+                UpdateBadgeFill();
+                DesiredLogicalWidth = CalculateSingleLineWidth(rows);
+                DesiredHostWidthChanged?.Invoke(DesiredLogicalWidth);
+                return;
+            }
+
+            ConfigureStaticColumns(mode, density);
 
             bool showBars = mode is WidgetDisplayMode.BarsOnly or WidgetDisplayMode.BarsAndPercentages;
             bool showPercentages = mode is WidgetDisplayMode.PercentagesOnly or WidgetDisplayMode.BarsAndPercentages;
@@ -1555,6 +1725,9 @@ namespace TaskbarQuota.Controls
             WidgetDisplayMode mode,
             WidgetDensityMode density)
         {
+            if (IsSingleLineStreamerMode(mode, density))
+                return CalculateSingleLineWidth(rows);
+
             double total = IconHostSizeFor(mode, density);
             int columnCount = 1;
             int groups = (rows.Count + MaxRowsPerGroup - 1) / MaxRowsPerGroup;
@@ -1975,7 +2148,7 @@ namespace TaskbarQuota.Controls
         /// <summary>Names the age of restored or failure-fallback values, and why they aren't live; empty when live.</summary>
         private static string StaleTooltipLine(UsageResult result)
             => result.IsStale && result.Fetch is { } fetch
-                ? $"\nLast updated {(result.LastConfirmedAt ?? fetch.FetchedAt).ToLocalTime():t} — {result.StaleReason ?? "refreshing…"}"
+                ? $"\nОбновлено {(result.LastConfirmedAt ?? fetch.FetchedAt).ToLocalTime():HH:mm} — {result.StaleReason ?? "обновление…"}"
                 : string.Empty;
 
         internal static string BuildRenderSignature(UsageResult result)
@@ -2060,22 +2233,45 @@ namespace TaskbarQuota.Controls
 
         private static string FormatTooltipBase(WidgetUsageRow row)
         {
+            string label = LocalizeTooltipLabel(row.Label);
+            string value = row.Value == "Not included" ? "Не включено" : row.Value;
             if (string.IsNullOrWhiteSpace(row.ResetDescription))
-                return $"{row.Label}: {row.Value}";
+                return $"{label}: {value}";
 
             if (row.Label == "Resets")
             {
                 string expiry = row.ResetDescription == "now"
-                    ? "oldest expires now"
-                    : $"oldest expires in {row.ResetDescription}";
-                return $"{row.Label}: {row.Value} - {expiry}";
+                    ? "ближайший истекает сейчас"
+                    : $"ближайший истекает через {LocalizeResetTooltip(row.ResetDescription)}";
+                return $"{label}: {value} — {expiry}";
             }
 
             string reset = row.ResetDescription == "now"
-                ? "resets now"
-                : $"resets in {row.ResetDescription}";
-            return $"{row.Label}: {row.Value} - {reset}";
+                ? "сброс сейчас"
+                : $"сброс через {LocalizeResetTooltip(row.ResetDescription)}";
+            return $"{label}: {value} — {reset}";
         }
+
+        private static string LocalizeTooltipLabel(string label) => label switch
+        {
+            "Session" => "Сессия",
+            "Weekly" => "Неделя",
+            "Monthly" => "Месяц",
+            "Resets" => "Сбросы",
+            "Credits" => "Кредиты",
+            "Balance" => "Баланс",
+            "Usage" => "Расход",
+            "Spark Session" => "Сессия Spark",
+            _ => label,
+        };
+
+        private static string LocalizeResetTooltip(string resetDescription)
+            => resetDescription == "now"
+                ? "сейчас"
+                : resetDescription
+                    .Replace("d", "д", StringComparison.Ordinal)
+                    .Replace("h", "ч", StringComparison.Ordinal)
+                    .Replace("m", "м", StringComparison.Ordinal);
 
         internal static string BaseLabelText(
             string label,
@@ -2149,10 +2345,10 @@ namespace TaskbarQuota.Controls
         private static string FormatLocalDateTime(DateTimeOffset? timestamp)
         {
             if (timestamp is not DateTimeOffset value)
-                return "unknown";
+                return "неизвестно";
 
             var local = value.ToLocalTime();
-            return $"{local:MMM d h:mm tt}";
+            return local.ToString("d MMM HH:mm", CultureInfo.GetCultureInfo("ru-RU"));
         }
 
         private Brush ResetBrush(string resetDescription)

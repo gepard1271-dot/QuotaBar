@@ -237,8 +237,14 @@ namespace TaskbarQuota
             if (showActivity)
                 ShowActivityPanel();
             else
-                ShowProviderDashboard();
+            {
+                _showingActivity = false;
+                ActivityPanel.Visibility = Visibility.Collapsed;
+                ContentFrame.Visibility = Visibility.Collapsed;
+                BottomChrome.Visibility = Visibility.Collapsed;
+            }
             RenderActivity(AgentActivityService.Instance.Snapshot);
+            RebuildCodexAccountsPanel();
 
             if (!showActivity && provider is { } clickedProvider)
                 _dashboardViewModel.SelectWidgetProvider(clickedProvider);
@@ -250,6 +256,7 @@ namespace TaskbarQuota
         {
             Log.Debug("[cost-flyout] present above");
             _shown = true;
+            RebuildCodexAccountsPanel();
             UpdateSurfaceControls();
             ApplyFlyoutBounds();
             GetAppWindow().Show();
@@ -257,6 +264,108 @@ namespace TaskbarQuota
             ScheduleFlyoutBoundsUpdate();
 
             _ = UpdateAvailabilityService.Instance.CheckSilentlyAsync();
+        }
+
+        private async void CompactRefreshButton_Click(object sender, RoutedEventArgs e)
+        {
+            CodexSwitchStatus.Text = "Обновляю…";
+            await _dashboardViewModel.RefreshAsync();
+            CodexSwitchStatus.Text = string.Empty;
+        }
+
+        private void RebuildCodexAccountsPanel()
+        {
+            var profiles = CodexAccountSwitcher.LoadProfiles();
+            CodexAccountsList.Children.Clear();
+            CodexAccountsCard.Visibility = Visibility.Visible;
+            if (profiles.Count == 0)
+            {
+                CodexAccountsList.Children.Add(new TextBlock
+                {
+                    Text = "Нет сохранённых аккаунтов",
+                    FontSize = 12,
+                    Opacity = 0.7,
+                });
+                return;
+            }
+            for (int i = 0; i < profiles.Count; i++)
+            {
+                var p = profiles[i];
+                int index = i + 1;
+                var row = new Grid
+                {
+                    ColumnDefinitions =
+                    {
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                        new ColumnDefinition { Width = GridLength.Auto },
+                    },
+                    Padding = new Thickness(8, 5, 8, 5),
+                    CornerRadius = new CornerRadius(6),
+                    Background = new SolidColorBrush(p.IsActive
+                        ? Windows.UI.Color.FromArgb(40, 52, 211, 153)
+                        : Windows.UI.Color.FromArgb(20, 255, 255, 255)),
+                };
+
+                var label = new TextBlock
+                {
+                    Text = $"{(p.IsActive ? "●" : "○")} #{index}  {CodexAccountSwitcher.ShortEmail(p.Email)}",
+                    FontSize = 12,
+                    FontWeight = p.IsActive ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                Grid.SetColumn(label, 0);
+                row.Children.Add(label);
+
+                if (p.IsActive)
+                {
+                    var badge = new Border
+                    {
+                        Background = new SolidColorBrush(Windows.UI.Color.FromArgb(55, 16, 185, 129)),
+                        CornerRadius = new CornerRadius(4),
+                        Padding = new Thickness(7, 2, 7, 2),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = new TextBlock
+                        {
+                            Text = "working",
+                            FontSize = 11,
+                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 52, 211, 153)),
+                        },
+                    };
+                    Grid.SetColumn(badge, 1);
+                    row.Children.Add(badge);
+                }
+                else
+                {
+                    var btn = new Button
+                    {
+                        Content = "Выбрать",
+                        FontSize = 11,
+                        Padding = new Thickness(8, 2, 8, 2),
+                        MinHeight = 0,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    string targetId = p.Id;
+                    btn.Click += async (_, _) =>
+                    {
+                        if (CodexAccountSwitcher.SwitchTo(targetId, out string msg))
+                        {
+                            CodexSwitchStatus.Text = "Обновляю…";
+                            RebuildCodexAccountsPanel();
+                            await _dashboardViewModel.RefreshAsync();
+                            CodexSwitchStatus.Text = "Готово";
+                        }
+                        else
+                        {
+                            CodexSwitchStatus.Text = msg;
+                        }
+                    };
+                    Grid.SetColumn(btn, 1);
+                    row.Children.Add(btn);
+                }
+
+                CodexAccountsList.Children.Add(row);
+            }
         }
 
         private void ActivateFlyout()
@@ -711,12 +820,21 @@ namespace TaskbarQuota
             try
             {
                 var scale = Root.XamlRoot?.RasterizationScale ?? GetWindowScale();
-                int w = WindowDpi.ToPhysical(
-                    FlyoutLayout.ComputeLogicalWidth(_stripIconCount, _dashboardViewModel.DetailContentWidth),
-                    scale);
-                int h = WindowDpi.ToPhysical(
-                    FlyoutLayout.ComputeLogicalHeight(_dashboardViewModel.DetailContentHeight),
-                    scale);
+                int logicalW;
+                int logicalH;
+                if (!_showingActivity && !_showingCost)
+                {
+                    int accCount = Math.Max(1, CodexAccountSwitcher.LoadProfiles().Count);
+                    logicalW = 286;
+                    logicalH = 62 + accCount * 42;
+                }
+                else
+                {
+                    logicalW = FlyoutLayout.ComputeLogicalWidth(_stripIconCount, _dashboardViewModel.DetailContentWidth);
+                    logicalH = FlyoutLayout.ComputeLogicalHeight(_dashboardViewModel.DetailContentHeight);
+                }
+                int w = WindowDpi.ToPhysical(logicalW, scale);
+                int h = WindowDpi.ToPhysical(logicalH, scale);
 
                 if (!User32.GetWindowRect(_widgetHandle, out RECT wr))
                     return;

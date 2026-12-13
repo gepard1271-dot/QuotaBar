@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace TaskbarQuota.Usage;
 
@@ -49,42 +50,44 @@ public static class QuotaPacing
         return new(PaceSeverity.RunningOut, projected, ideal, runOut, delta);
     }
 
+    private static readonly CultureInfo RuCulture = CultureInfo.GetCultureInfo("ru-RU");
+
     public static string? Tooltip(PaceProjection projection, DateTimeOffset now)
     {
         if (projection.Severity == PaceSeverity.Spent)
-            return "Limit reached";
+            return "Лимит исчерпан";
         if (!projection.HasForecast)
             return null;
         return projection.Severity switch
         {
             PaceSeverity.Healthy when projection.ProjectedUsedPercent is { } p
-                => $"~{Math.Max(0, Math.Round(100 - p)):0}% left at reset" + FormatDelta(projection),
+                => $"К сбросу останется ~{Math.Max(0, Math.Round(100 - p)):0}%" + FormatDelta(projection),
             PaceSeverity.Close when projection.ProjectedUsedPercent is { } p
-                => $"~{Math.Round(p):0}% used at reset ({FormatSpare(p)})",
+                => $"К сбросу уйдёт ~{Math.Round(p):0}% ({FormatSpare(p)})",
             PaceSeverity.RunningOut when projection.RunOutAt is { } at
-                => $"At your current rate, runs out {FormatRelative(at, now)}, {FormatAbsolute(at, now)} (~{Math.Round(projection.ProjectedUsedPercent ?? 100):0}% used by reset). A forecast, not a certainty.",
+                => $"При текущем темпе закончится {FormatRelative(at, now)}, {FormatAbsolute(at, now)} (~{Math.Round(projection.ProjectedUsedPercent ?? 100):0}% к сбросу). Это прогноз, не точный расчёт.",
             PaceSeverity.RunningOut
-                => $"At your current rate, runs out before reset (~{Math.Round(projection.ProjectedUsedPercent ?? 100):0}% used by reset). A forecast, not a certainty.",
+                => $"При текущем темпе закончится до сброса (~{Math.Round(projection.ProjectedUsedPercent ?? 100):0}% к сбросу). Это прогноз, не точный расчёт.",
             _ => null,
         };
     }
 
-    /// <summary>Short one-line status for cards, e.g. "On pace", "~3% spare", "Runs out today at 3:23 AM". The
+    /// <summary>Short one-line status for cards, e.g. "В темпе", "запас ~3%", "При этом темпе закончится через 1ч 20м". The
     /// longer projection lives in <see cref="Tooltip"/>.</summary>
     public static string? CardText(PaceProjection projection, DateTimeOffset now)
     {
         if (projection.Severity == PaceSeverity.Spent)
-            return "Limit reached";
+            return "Лимит исчерпан";
         if (!projection.HasForecast)
             return null;
         return projection.Severity switch
         {
-            PaceSeverity.Healthy => "On pace",
+            PaceSeverity.Healthy => "В темпе",
             PaceSeverity.Close when projection.ProjectedUsedPercent is { } p
                 => FormatSpare(p),
             PaceSeverity.RunningOut when projection.RunOutAt is { } at
-                => $"At this rate, runs out {FormatRelative(at, now)}",
-            PaceSeverity.RunningOut => "At this rate, runs out before reset",
+                => $"При этом темпе закончится {FormatRelative(at, now)}",
+            PaceSeverity.RunningOut => "При этом темпе закончится до сброса",
             _ => null,
         };
     }
@@ -92,9 +95,9 @@ public static class QuotaPacing
     public static string? WarningText(PaceProjection projection, DateTimeOffset now)
     {
         if (projection.Severity == PaceSeverity.Spent)
-            return "Limit reached";
+            return "Лимит исчерпан";
         if (projection.Severity == PaceSeverity.RunningOut && projection.RunOutAt is { } at)
-            return $"Limit {FormatRelative(at, now)}";
+            return $"Лимит {FormatRelative(at, now)}";
         if (projection.Severity == PaceSeverity.Close && projection.ProjectedUsedPercent is { } p)
             return FormatSpare(p);
         return null;
@@ -104,32 +107,32 @@ public static class QuotaPacing
     {
         var spare = 100 - projectedUsedPercent;
         if (spare <= 0)
-            return "0% spare";
+            return "без запаса";
         if (spare < 1)
-            return "<1% spare";
-        return $"~{Math.Round(spare):0}% spare";
+            return "запас <1%";
+        return $"запас ~{Math.Round(spare):0}%";
     }
 
     private static PaceProjection Untracked() => new(PaceSeverity.Untracked, null, null, null, null);
     private static string FormatDelta(PaceProjection p)
         => p.AheadBehindPercent is { } d && Math.Abs(d) >= 1
-            ? $" · {Math.Abs(d):0}% {(d < 0 ? "ahead" : "behind")} ideal pace" : string.Empty;
+            ? $" · на {Math.Abs(d):0}% {(d < 0 ? "экономнее" : "быстрее")} ровного темпа" : string.Empty;
     private static string FormatAbsolute(DateTimeOffset target, DateTimeOffset now)
     {
         var local = target.ToLocalTime();
         var current = now.ToLocalTime();
-        if (local.Date == current.Date) return $"today at {local:h:mm tt}";
-        if (local.Date == current.Date.AddDays(1)) return $"tomorrow at {local:h:mm tt}";
-        return $"{local:MMM d} at {local:h:mm tt}";
+        if (local.Date == current.Date) return $"сегодня в {local:HH:mm}";
+        if (local.Date == current.Date.AddDays(1)) return $"завтра в {local:HH:mm}";
+        return $"{local.ToString("d MMM", RuCulture)} в {local:HH:mm}";
     }
 
     private static string FormatRelative(DateTimeOffset target, DateTimeOffset now)
     {
         var diff = target - now;
-        if (diff <= TimeSpan.Zero) return "soon";
-        if (diff.TotalDays >= 1) return $"in {(int)diff.TotalDays}d {diff.Hours}h";
-        if (diff.TotalHours >= 1) return $"in {(int)diff.TotalHours}h {diff.Minutes}m";
-        return $"in {Math.Max(1, diff.Minutes)}m";
+        if (diff <= TimeSpan.Zero) return "скоро";
+        if (diff.TotalDays >= 1) return $"через {(int)diff.TotalDays}д {diff.Hours}ч";
+        if (diff.TotalHours >= 1) return $"через {(int)diff.TotalHours}ч {diff.Minutes}м";
+        return $"через {Math.Max(1, diff.Minutes)}м";
     }
 }
 

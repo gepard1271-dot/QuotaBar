@@ -77,17 +77,7 @@ namespace TaskbarQuota
             };
             updateTimer.Start();
 
-            if (!IsWidgetStartup(args.Arguments, Environment.GetCommandLineArgs(), Program.InitialActivationKind))
-            {
-                try
-                {
-                    ShowMainWindow();
-                }
-                catch (Exception ex)
-                {
-                    Log.Error(ex, "Failed to open main window on launch");
-                }
-            }
+            // Always start silently directly into the taskbar widget (settings remain accessible via gear / tray icon).
 
         }
 

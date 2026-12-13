@@ -1,7 +1,10 @@
 # Build output
 [Bb]in/
 [Oo]bj/
+publish/
 artifacts/
+__pycache__/
+*.pyc
 [Dd]ebug/
 [Rr]elease/
 x64/
@@ -27,6 +30,8 @@ TestResults/
 
 # Secrets and signing
 credentials.json
+auth.json
+profiles.json
 *.pfx
 *.p12
 *.snk
