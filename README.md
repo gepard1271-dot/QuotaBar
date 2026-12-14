@@ -7,7 +7,7 @@
 **QuotaBar** is a lightweight, native Windows 10/11 taskbar widget that monitors your real-time **5-hour (`5H`) and weekly (`W`) AI rate limits**, **API balances**, and **local API cost estimates** right next to your system tray — without opening a browser or interrupting your coding flow.
 
 <p align="center">
-  <img src="docs/screenshots/codex-bar-closeup.png" alt="QuotaBar single-line ChatGPT Codex 5H and Weekly quota monitor on Windows taskbar" width="380" />
+  <img src="docs/screenshots/hero-banner.png" alt="QuotaBar single-line ChatGPT Codex 5H and Weekly quota monitor on Windows taskbar" width="820" />
 </p>
 
 > Built for vibe coders and AI developers using **ChatGPT / Codex**, **Claude Code**, **Antigravity**, **Cursor**, **GitHub Copilot**, **Grok**, **Kimi**, **GLM (Z.ai)**, **MiniMax**, **DeepSeek**, and **OpenRouter** — with **1-click multi-account switching**, **near-zero idle CPU**, and **localized tooltips**.
@@ -29,7 +29,7 @@
 ### ChatGPT / Codex (`5H` & `W` + Multi-Account Switcher)
 
 <p align="center">
-  <img src="docs/screenshots/codex-desktop.png" alt="QuotaBar monitoring ChatGPT Codex 5-hour and weekly rate limits in Windows taskbar" width="820" />
+  <img src="docs/screenshots/showcase-codex.png" alt="QuotaBar monitoring ChatGPT Codex 5-hour and weekly rate limits in Windows taskbar" width="860" />
 </p>
 
 - Tracks both the **5-hour rolling session window (`5H`)** and the **7-day weekly cap (`W`)** via the official Codex CLI (`codex app-server`).
@@ -41,7 +41,7 @@
 ### Claude Code (`5H` & `W` Session / Weekly Limits)
 
 <p align="center">
-  <img src="docs/screenshots/claude-desktop.png" alt="QuotaBar monitoring Claude Code 5H and Weekly limits on Windows taskbar" width="820" />
+  <img src="docs/screenshots/showcase-claude.png" alt="QuotaBar monitoring Claude Code 5H and Weekly limits on Windows taskbar" width="860" />
 </p>
 
 - Monitors **Claude Code** 5-hour session and weekly usage limits in the exact same single-line format with color-coded remaining percentages and countdowns.
@@ -52,7 +52,7 @@
 ### Antigravity (`5H` & `W` Gemini / Non-Gemini Quota)
 
 <p align="center">
-  <img src="docs/screenshots/antigravity-desktop.png" alt="QuotaBar monitoring Antigravity Gemini 5-hour and weekly quota on Windows taskbar" width="820" />
+  <img src="docs/screenshots/showcase-antigravity.png" alt="QuotaBar monitoring Antigravity Gemini 5-hour and weekly quota on Windows taskbar" width="860" />
 </p>
 
 - Reads **Antigravity** 5-hour and weekly model buckets via the official `agy usage --json` CLI.
@@ -85,11 +85,10 @@ Click the **`+`** button in the QuotaBar popup to add providers grouped into thr
 
 ## Quick Start (Download & Run)
 
-### Option 1: Prebuilt Binary (Recommended)
-1. Download `QuotaBar-v1.0.0-win-x64.zip` from [**Releases**](https://github.com/gepard1271-dot/QuotaBar/releases).
-2. Extract to any folder (for example, `C:\Tools\QuotaBar`).
-3. Run **`LaunchQuotaBar.bat`** — the widget appears silently on your Windows taskbar with zero extra windows.
-4. Click the widget → click **`+`** to connect your AI providers.
+### Option 1: Windows Installer `.exe` (Recommended)
+1. Download **`QuotaBarSetup-1.0.0-x64.exe`** (or portable `QuotaBar-v1.0.0-win-x64.zip`) from [**Releases**](https://github.com/gepard1271-dot/QuotaBar/releases).
+2. Run the installer — QuotaBar starts silently in your Windows taskbar (with optional Windows autostart).
+3. Click the widget → click **`+`** to connect your AI providers.
 
 ### Option 2: Build from Source
 Requirements: **Windows 10/11 x64** and **[.NET 10 SDK](https://dotnet.microsoft.com/download)**.

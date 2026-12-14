@@ -1,9 +1,7 @@
-# Build TaskbarQuotaSetup-{version}-x64.exe and TaskbarQuotaSetup-{version}-arm64.exe on version tags.
-# GitHub automatically attaches Source code (zip) and Source code (tar.gz) from the tag.
-#
+# Build QuotaBarSetup-{version}-x64.exe on version tags (v*).
 # Usage:
-#   git tag v1.0.5
-#   git push origin v1.0.5
+#   git tag v1.0.0
+#   git push origin v1.0.0
 
 name: Release
 
@@ -53,16 +51,13 @@ jobs:
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "semver=$semver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-          Write-Host "Tag: $tag"
-          Write-Host "Semver: $semver"
-
       - name: Restore
         run: dotnet restore $env:PROJECT
 
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
 
-      - name: Build installers (x64 + arm64)
+      - name: Build Windows x64 installer
         id: build
         run: |
           $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
@@ -74,139 +69,82 @@ jobs:
           while ($parts.Count -lt 3) { $parts += '0' }
           $assemblyVersion = "$($parts[0]).$($parts[1]).$($parts[2]).0"
           $applicationVersion = [int]$parts[2]
-          $targets = @(
-            @{ Platform = 'x64'; Rid = 'win-x64'; Arch = 'x64' },
-            @{ Platform = 'ARM64'; Rid = 'win-arm64'; Arch = 'arm64' }
+
+          dotnet publish $env:PROJECT `
+            -c Release `
+            -p:Platform=x64 `
+            -p:WindowsPackageType=None `
+            -p:Version=$semver `
+            -p:AssemblyVersion=$assemblyVersion `
+            -p:FileVersion=$assemblyVersion `
+            -p:ApplicationDisplayVersion=$semver `
+            -p:ApplicationVersion=$applicationVersion `
+            -r win-x64 `
+            --self-contained true
+
+          $candidates = @(
+            "src/TaskbarQuota.App/bin/x64/Release/net10.0-windows10.0.19041.0/win-x64/publish",
+            "src/TaskbarQuota.App/bin/Release/net10.0-windows10.0.19041.0/win-x64/publish"
           )
-
-          $hashes = @()
-
-          foreach ($target in $targets) {
-            Write-Host "=== Publishing $($target.Arch) ==="
-            dotnet publish $env:PROJECT `
-              -c Release `
-              -p:Platform=$($target.Platform) `
-              -p:WindowsPackageType=None `
-              -p:Version=$semver `
-              -p:AssemblyVersion=$assemblyVersion `
-              -p:FileVersion=$assemblyVersion `
-              -p:ApplicationDisplayVersion=$semver `
-              -p:ApplicationVersion=$applicationVersion `
-              -r $($target.Rid) `
-              --self-contained true
-
-            $candidates = @(
-              "src/TaskbarQuota.App/bin/$($target.Platform)/Release/net10.0-windows10.0.19041.0/$($target.Rid)/publish",
-              "src/TaskbarQuota.App/bin/Release/net10.0-windows10.0.19041.0/$($target.Rid)/publish"
-            )
-            $publishDirRel = $candidates | Where-Object { Test-Path (Join-Path $_ 'TaskbarQuota.exe') } | Select-Object -First 1
-            if (-not $publishDirRel) {
-              throw "Publish output not found for $($target.Arch)."
-            }
-
-            $priPath = @('TaskbarQuota.pri', 'resources.pri') |
-              ForEach-Object { Join-Path $publishDirRel $_ } |
-              Where-Object { Test-Path $_ } |
-              Select-Object -First 1
-            if (-not $priPath) {
-              throw "Publish output is missing the WinUI PRI resource file. Installer would crash on launch."
-            }
-
-            $publishDir = (Resolve-Path -LiteralPath $publishDirRel).Path
-            # The project copies loose .xbf files into the publish directory after publishing.
-
-            $requiredXbf = @(
-              'MainWindow.xbf',
-              'FlyoutWindow.xbf',
-              'FloatingUsageWindow.xbf',
-              'Views\DashboardPage.xbf',
-              'Controls\WidgetSummary.xbf',
-              'Controls\QuotaWidgetContent.xbf'
-            )
-            foreach ($rel in $requiredXbf) {
-              if (-not (Test-Path (Join-Path $publishDir $rel))) {
-                throw "Publish output is missing $rel — installer would crash on launch."
-              }
-            }
-
-            Write-Host "Verified loose XBF files in publish directory."
-            $outputDir = (Resolve-Path -LiteralPath artifacts).Path
-
-            Write-Host "Publish directory: $publishDir"
-            & $iscc installer/TaskbarQuota.iss `
-              "/DPublishDir=$publishDir" `
-              "/DMyAppVersion=$semver" `
-              "/DTargetArch=$($target.Arch)" `
-              "/DOutputDir=$outputDir"
-
-            $setupName = "TaskbarQuotaSetup-$semver-$($target.Arch).exe"
-            $built = Get-ChildItem artifacts -Filter $setupName -File | Select-Object -First 1
-            if (-not $built) {
-              throw "Expected $setupName in artifacts."
-            }
-
-            $hash = (Get-FileHash -LiteralPath $built.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            $sizeMb = [math]::Round($built.Length / 1MB, 0)
-            $hashes += [pscustomobject]@{ Name = $setupName; Sha256 = $hash; SizeMb = $sizeMb }
-            Write-Host "$setupName — $sizeMb MB — sha256:$hash"
-
+          $publishDirRel = $candidates | Where-Object { Test-Path (Join-Path $_ 'TaskbarQuota.exe') } | Select-Object -First 1
+          if (-not $publishDirRel) {
+            throw "Publish output not found for x64."
           }
 
-          $body = @(
-            '## Windows',
-            '',
-            'Pick the installer for your PC:',
-            ''
-          )
-          foreach ($item in $hashes) {
-            $body += "**$($item.Name)**"
-            $body += "sha256:$($item.Sha256)"
-            $body += "$($item.SizeMb) MB"
-            $body += ''
-          }
-          $body += @(
-            'GitHub also provides **Source code (zip)** and **Source code (tar.gz)** for this tag.',
-            '',
-            '### Install',
-            '',
-            '1. Download the `.exe` matching your CPU (`x64` for most PCs, `arm64` for Snapdragon / ARM Windows).',
-            '2. Run the installer and launch TaskbarQuota from the Start menu.',
-            '3. Sign in to your AI tools as usual — TaskbarQuota reads local credentials and browser cookies where needed.',
-            '',
-            'SmartScreen may warn on unsigned builds — **More info** → **Run anyway**.',
-            '',
-            '---',
-            'Enjoying TaskbarQuota? Consider [starring the repository on GitHub](https://github.com/zioder/TaskbarQuota) to help others find it.'
-          )
+          $publishDir = (Resolve-Path -LiteralPath $publishDirRel).Path
+          $outputDir = (Resolve-Path -LiteralPath artifacts).Path
 
-          $releaseBody = $body -join "`n"
+          & $iscc installer/TaskbarQuota.iss `
+            "/DPublishDir=$publishDir" `
+            "/DMyAppVersion=$semver" `
+            "/DTargetArch=x64" `
+            "/DOutputDir=$outputDir"
+
+          $setupName = "QuotaBarSetup-$semver-x64.exe"
+          $built = Get-ChildItem artifacts -Filter $setupName -File | Select-Object -First 1
+          if (-not $built) {
+            throw "Expected $setupName in artifacts."
+          }
+
+          $hash = (Get-FileHash -LiteralPath $built.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sizeMb = [math]::Round($built.Length / 1MB, 1)
+
+          $releaseBody = @"
+## QuotaBar v$semver — Windows Taskbar AI Quota Widget
+
+### Download / Скачать
+- **`$setupName`** ($sizeMb MB) — recommended Windows 10/11 x64 installer (auto-adds Start Menu shortcut & optional autostart)
+  - `sha256:$hash`
+
+> **Note:** SmartScreen may warn on unsigned open-source builds — click **More info** → **Run anyway**.
+
+### Highlights
+- **Single-line taskbar bar (`5H` / `W`)**: native DirectWrite rendering, color-coded remaining quota, countdown timers, and smooth loading spinners on startup & account switches.
+- **1-click ChatGPT / Codex multi-account switcher**: view `5H` & `W` per saved account right inside the popup, add accounts via browser OAuth (`+` → ChatGPT / Codex), and switch in 1 click.
+- **14 official AI providers in the `+` accordion**:
+  - **Frontier**: ChatGPT / Codex, Claude Code, Antigravity, Cursor, GitHub Copilot, Grok
+  - **Chinese Models**: Kimi, GLM (Z.ai), MiniMax (M Plan), DeepSeek (`USD`/`CNY` balance)
+  - **Aggregators & Agents**: OpenRouter (credits & key limits), Cline, OpenCode, Devin
+- **Local API Cost Tracker (`Cost`)** + low idle CPU (~0%) optimizations.
+
+---
+Like **QuotaBar**? Consider starring [gepard1271-dot/QuotaBar](https://github.com/gepard1271-dot/QuotaBar)!
+"@
           Set-Content -Path artifacts/RELEASE_BODY.md -Value $releaseBody -Encoding utf8
 
       - name: Upload workflow artifact
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: actions/upload-artifact@v4
         with:
-          name: taskbarquota-${{ steps.version.outputs.semver }}
+          name: quotabar-${{ steps.version.outputs.semver }}
           path: |
-            artifacts/TaskbarQuotaSetup-*.exe
+            artifacts/QuotaBarSetup-*.exe
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          name: TaskbarQuota ${{ steps.version.outputs.semver }}
+          name: QuotaBar v${{ steps.version.outputs.semver }} — Windows Taskbar AI Quota Widget
           files: |
-            artifacts/TaskbarQuotaSetup-*.exe
-          generate_release_notes: true
+            artifacts/QuotaBarSetup-*.exe
           body_path: artifacts/RELEASE_BODY.md
-
-  winget:
-    needs: release
-    if: startsWith(github.ref, 'refs/tags/') && vars.WINGET_PACKAGE_ID != ''
-    runs-on: windows-latest
-    steps:
-      - name: Publish to winget-pkgs
-        uses: vedantmgoyal9/winget-releaser@v2
-        with:
-          identifier: ${{ vars.WINGET_PACKAGE_ID }}
-          token: ${{ secrets.WINGET_TOKEN }}
