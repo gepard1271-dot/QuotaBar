@@ -44,6 +44,7 @@ namespace TaskbarQuota
         private bool _suppressSurfaceControlEvents;
         private bool _isMenuFlyoutOpen;
         private bool _isAddingAccount;
+        private bool _showingAddProvider;
         private DispatcherQueueTimer? _boundsUpdateTimer;
         private readonly DispatcherQueueTimer _activityElapsedTimer;
         private readonly List<(TextBlock Text, AgentActivityItem Item)> _activityMetadataBlocks = new();
@@ -247,7 +248,10 @@ namespace TaskbarQuota
             else
             {
                 _showingActivity = false;
+                _showingAddProvider = false;
                 ActivityPanel.Visibility = Visibility.Collapsed;
+                AddProviderPanel.Visibility = Visibility.Collapsed;
+                CodexAccountsCard.Visibility = Visibility.Visible;
                 ContentFrame.Visibility = Visibility.Collapsed;
                 BottomChrome.Visibility = Visibility.Collapsed;
             }
@@ -324,34 +328,41 @@ namespace TaskbarQuota
             CodexSwitchStatus.Text = string.Empty;
         }
 
+        private void AddProviderBackButton_Click(object sender, RoutedEventArgs e)
+        {
+            _showingAddProvider = false;
+            AddProviderPanel.Visibility = Visibility.Collapsed;
+            CodexAccountsCard.Visibility = Visibility.Visible;
+            ApplyFlyoutBounds();
+        }
+
         private void AddAccountButton_Click(object sender, RoutedEventArgs e)
         {
             if (_isAddingAccount)
                 return;
 
-            var flyout = new Flyout
-            {
-                Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedRight,
-            };
-            flyout.Opening += (_, _) => _isMenuFlyoutOpen = true;
-            flyout.Closed += (_, _) => _isMenuFlyoutOpen = false;
+            BuildAddProviderPanelContent();
+            _showingAddProvider = true;
+            CodexAccountsCard.Visibility = Visibility.Collapsed;
+            AddProviderPanel.Visibility = Visibility.Visible;
+            AddProviderScroll.ChangeView(null, 0, null, disableAnimation: true);
+            ApplyFlyoutBounds();
+        }
 
-            var rootPanel = new StackPanel
-            {
-                Width = 264,
-                Spacing = 4,
-            };
+        private void BuildAddProviderPanelContent()
+        {
+            AddProviderList.Children.Clear();
 
-            // Inline API-key input panel (hidden until user picks an API-key provider like Kimi/GLM/DeepSeek).
+            // Inline API-key input panel (shown inside the same scroll list when user clicks an API-key provider).
             ProviderId? pendingKeyProvider = null;
             var keyPanel = new Border
             {
                 Visibility = Visibility.Collapsed,
-                CornerRadius = new CornerRadius(7),
-                Padding = new Thickness(9, 8, 9, 8),
-                Margin = new Thickness(0, 4, 0, 2),
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(18, 255, 255, 255)),
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(30, 255, 255, 255)),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 9, 10, 9),
+                Margin = new Thickness(0, 4, 0, 4),
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(20, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(36, 255, 255, 255)),
                 BorderThickness = new Thickness(1),
             };
             var keyTitle = new TextBlock
@@ -378,7 +389,10 @@ namespace TaskbarQuota
                     return;
                 if (CodexAccountSwitcher.SaveApiKeyAndEnableProvider(targetProvider, keyInput.Password, out string msg))
                 {
-                    flyout.Hide();
+                    _showingAddProvider = false;
+                    AddProviderPanel.Visibility = Visibility.Collapsed;
+                    CodexAccountsCard.Visibility = Visibility.Visible;
+                    ApplyFlyoutBounds();
                     if (DemoPreviewService.IsActive)
                         DemoPreviewService.SetPreset(DemoPreset.Off);
                     CodexSwitchStatus.Text = msg;
@@ -410,6 +424,17 @@ namespace TaskbarQuota
                 keyInput.Password = string.Empty;
                 keyPanel.Visibility = Visibility.Visible;
                 keyInput.Focus(FocusState.Programmatic);
+                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                    AddProviderScroll.ChangeView(null, AddProviderScroll.ScrollableHeight, null, disableAnimation: false));
+            }
+
+            void CloseAndLogin(ProviderId provider, string label)
+            {
+                _showingAddProvider = false;
+                AddProviderPanel.Visibility = Visibility.Collapsed;
+                CodexAccountsCard.Visibility = Visibility.Visible;
+                ApplyFlyoutBounds();
+                _ = StartProviderLoginAsync(provider, label);
             }
 
             Button CreateProviderRow(ProviderId provider, string title, string subtitle, Action onClick)
@@ -419,12 +444,12 @@ namespace TaskbarQuota
                     ColumnSpacing = 10,
                     ColumnDefinitions =
                     {
-                        new ColumnDefinition { Width = new GridLength(20) },
+                        new ColumnDefinition { Width = new GridLength(22) },
                         new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
                     },
                 };
 
-                var iconView = CreateProviderVectorElement(provider, 16);
+                var iconView = CreateProviderVectorElement(provider, 17);
                 Grid.SetColumn(iconView, 0);
                 rowGrid.Children.Add(iconView);
 
@@ -451,8 +476,8 @@ namespace TaskbarQuota
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     Background = new SolidColorBrush(Colors.Transparent),
                     BorderThickness = new Thickness(0),
-                    CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(7, 4, 7, 4),
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(8, 5, 8, 5),
                     MinHeight = 0,
                 };
                 btn.Click += (_, _) => onClick();
@@ -461,7 +486,7 @@ namespace TaskbarQuota
 
             StackPanel CreateAccordionSection(string headerText, bool initiallyExpanded, IEnumerable<UIElement> items)
             {
-                var wrapper = new StackPanel { Spacing = 3 };
+                var wrapper = new StackPanel { Spacing = 2 };
                 bool expanded = initiallyExpanded;
                 var chevron = new TextBlock
                 {
@@ -481,9 +506,10 @@ namespace TaskbarQuota
                 headerContent.Children.Add(new TextBlock
                 {
                     Text = headerText,
-                    FontSize = 11,
+                    FontSize = 10.5,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Opacity = 0.72,
+                    CharacterSpacing = 50,
+                    Opacity = 0.68,
                     VerticalAlignment = VerticalAlignment.Center,
                 });
 
@@ -503,7 +529,7 @@ namespace TaskbarQuota
                     Background = new SolidColorBrush(Colors.Transparent),
                     BorderThickness = new Thickness(0),
                     CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(6, 4, 6, 4),
+                    Padding = new Thickness(6, 5, 6, 5),
                     MinHeight = 0,
                 };
                 headerBtn.Click += (_, _) =>
@@ -521,135 +547,51 @@ namespace TaskbarQuota
             // Section 1: Frontier models (expanded by default).
             var frontierItems = new UIElement[]
             {
-                CreateProviderRow(ProviderId.Codex, "ChatGPT / Codex", "Вход в браузере (5H / W)", () =>
-                {
-                    flyout.Hide();
-                    _ = StartProviderLoginAsync(ProviderId.Codex, "ChatGPT / Codex");
-                }),
-                CreateProviderRow(ProviderId.Claude, "Claude Code", "Вход через CLI (5H / W)", () =>
-                {
-                    flyout.Hide();
-                    _ = StartProviderLoginAsync(ProviderId.Claude, "Claude Code");
-                }),
-                CreateProviderRow(ProviderId.Antigravity, "Antigravity", "Вход через agy CLI (5H / W)", () =>
-                {
-                    flyout.Hide();
-                    _ = StartProviderLoginAsync(ProviderId.Antigravity, "Antigravity");
-                }),
-                CreateProviderRow(ProviderId.Cursor, "Cursor", "IDE · Grok Bot / подписка", () =>
-                {
-                    flyout.Hide();
-                    _ = StartProviderLoginAsync(ProviderId.Cursor, "Cursor");
-                }),
-                CreateProviderRow(ProviderId.Copilot, "GitHub Copilot", "Вход через gh CLI", () =>
-                {
-                    flyout.Hide();
-                    _ = StartProviderLoginAsync(ProviderId.Copilot, "GitHub Copilot");
-                }),
-                CreateProviderRow(ProviderId.Grok, "Grok", "xAI · CLI / подписка", () =>
-                {
-                    flyout.Hide();
-                    _ = StartProviderLoginAsync(ProviderId.Grok, "Grok");
-                }),
+                CreateProviderRow(ProviderId.Codex, "ChatGPT / Codex", "Вход в браузере (5H / W)", () => CloseAndLogin(ProviderId.Codex, "ChatGPT / Codex")),
+                CreateProviderRow(ProviderId.Claude, "Claude Code", "Вход через CLI (5H / W)", () => CloseAndLogin(ProviderId.Claude, "Claude Code")),
+                CreateProviderRow(ProviderId.Antigravity, "Antigravity", "Вход через agy CLI (5H / W)", () => CloseAndLogin(ProviderId.Antigravity, "Antigravity")),
+                CreateProviderRow(ProviderId.Cursor, "Cursor", "IDE · Grok Bot / подписка", () => CloseAndLogin(ProviderId.Cursor, "Cursor")),
+                CreateProviderRow(ProviderId.Copilot, "GitHub Copilot", "Вход через gh CLI", () => CloseAndLogin(ProviderId.Copilot, "GitHub Copilot")),
+                CreateProviderRow(ProviderId.Grok, "Grok", "xAI · CLI / подписка", () => CloseAndLogin(ProviderId.Grok, "Grok")),
             };
-            rootPanel.Children.Add(CreateAccordionSection("ФРОНТИРНЫЕ МОДЕЛИ", initiallyExpanded: true, frontierItems));
+            AddProviderList.Children.Add(CreateAccordionSection("ФРОНТИРНЫЕ МОДЕЛИ", initiallyExpanded: true, frontierItems));
 
-            rootPanel.Children.Add(new Border
+            AddProviderList.Children.Add(new Border
             {
                 Height = 1,
                 Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
-                Opacity = 0.6,
-                Margin = new Thickness(4, 2, 4, 2),
+                Opacity = 0.55,
+                Margin = new Thickness(4, 3, 4, 3),
             });
 
-            // Section 2: Chinese models (collapsed by default, expands on click).
+            // Section 2: Chinese models (collapsed by default, expands smoothly on click).
             var chineseItems = new UIElement[]
             {
-                CreateProviderRow(ProviderId.Kimi, "Kimi", "5H / W · API-ключ или CLI", () =>
-                    OpenKeyInput(ProviderId.Kimi, "Kimi Code", "KIMI_CODE_API_KEY")),
-                CreateProviderRow(ProviderId.Zai, "GLM (Z.ai)", "5H / W · Coding Plan API-ключ", () =>
-                    OpenKeyInput(ProviderId.Zai, "GLM (Z.ai)", "ZAI_API_KEY")),
-                CreateProviderRow(ProviderId.MiniMax, "MiniMax", "5H / W · M Plan API-ключ", () =>
-                    OpenKeyInput(ProviderId.MiniMax, "MiniMax", "MINIMAX_API_KEY")),
-                CreateProviderRow(ProviderId.DeepSeek, "DeepSeek", "Баланс $/¥ · API-ключ", () =>
-                    OpenKeyInput(ProviderId.DeepSeek, "DeepSeek", "DEEPSEEK_API_KEY")),
+                CreateProviderRow(ProviderId.Kimi, "Kimi", "5H / W · API-ключ или CLI", () => OpenKeyInput(ProviderId.Kimi, "Kimi Code", "KIMI_CODE_API_KEY")),
+                CreateProviderRow(ProviderId.Zai, "GLM (Z.ai)", "5H / W · Coding Plan API-ключ", () => OpenKeyInput(ProviderId.Zai, "GLM (Z.ai)", "ZAI_API_KEY")),
+                CreateProviderRow(ProviderId.MiniMax, "MiniMax", "5H / W · M Plan API-ключ", () => OpenKeyInput(ProviderId.MiniMax, "MiniMax", "MINIMAX_API_KEY")),
+                CreateProviderRow(ProviderId.DeepSeek, "DeepSeek", "Баланс $/¥ · API-ключ", () => OpenKeyInput(ProviderId.DeepSeek, "DeepSeek", "DEEPSEEK_API_KEY")),
             };
-            rootPanel.Children.Add(CreateAccordionSection("КИТАЙСКИЕ МОДЕЛИ", initiallyExpanded: false, chineseItems));
+            AddProviderList.Children.Add(CreateAccordionSection("КИТАЙСКИЕ МОДЕЛИ", initiallyExpanded: false, chineseItems));
 
-            rootPanel.Children.Add(new Border
+            AddProviderList.Children.Add(new Border
             {
                 Height = 1,
                 Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
-                Opacity = 0.6,
-                Margin = new Thickness(4, 2, 4, 2),
+                Opacity = 0.55,
+                Margin = new Thickness(4, 3, 4, 3),
             });
 
             // Section 3: Aggregators & coding agents (collapsed by default).
             var aggregatorItems = new UIElement[]
             {
-                CreateProviderRow(ProviderId.OpenRouter, "OpenRouter", "Баланс $ · любой API-ключ", () =>
-                    OpenKeyInput(ProviderId.OpenRouter, "OpenRouter", "OPENROUTER_API_KEY")),
-                CreateProviderRow(ProviderId.Cline, "Cline / Cline Pass", "CLI · кредиты / подписка", () =>
-                {
-                    flyout.Hide();
-                    _ = StartProviderLoginAsync(ProviderId.Cline, "Cline");
-                }),
-                CreateProviderRow(ProviderId.OpenCode, "OpenCode", "Zen / Go · CLI / ключ", () =>
-                {
-                    flyout.Hide();
-                    _ = StartProviderLoginAsync(ProviderId.OpenCode, "OpenCode");
-                }),
-                CreateProviderRow(ProviderId.Devin, "Devin", "CLI / ACU", () =>
-                {
-                    flyout.Hide();
-                    _ = StartProviderLoginAsync(ProviderId.Devin, "Devin");
-                }),
+                CreateProviderRow(ProviderId.OpenRouter, "OpenRouter", "Баланс $ · любой API-ключ", () => OpenKeyInput(ProviderId.OpenRouter, "OpenRouter", "OPENROUTER_API_KEY")),
+                CreateProviderRow(ProviderId.Cline, "Cline / Cline Pass", "CLI · кредиты / подписка", () => CloseAndLogin(ProviderId.Cline, "Cline")),
+                CreateProviderRow(ProviderId.OpenCode, "OpenCode", "Zen / Go · CLI / ключ", () => CloseAndLogin(ProviderId.OpenCode, "OpenCode")),
+                CreateProviderRow(ProviderId.Devin, "Devin", "CLI / ACU", () => CloseAndLogin(ProviderId.Devin, "Devin")),
             };
-            rootPanel.Children.Add(CreateAccordionSection("АГРЕГАТОРЫ И АГЕНТЫ", initiallyExpanded: false, aggregatorItems));
-            rootPanel.Children.Add(keyPanel);
-
-            rootPanel.Children.Add(new Border
-            {
-                Height = 1,
-                Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
-                Opacity = 0.6,
-                Margin = new Thickness(4, 2, 4, 2),
-            });
-
-            var settingsRow = new Button
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Background = new SolidColorBrush(Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(8, 5, 8, 5),
-                Content = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 8,
-                    Children =
-                    {
-                        new FontIcon { Glyph = "\uE713", FontSize = 12, Opacity = 0.75 },
-                        new TextBlock { Text = "Все настройки провайдеров…", FontSize = 11.5, Opacity = 0.8 },
-                    },
-                },
-            };
-            settingsRow.Click += (_, _) =>
-            {
-                flyout.Hide();
-                SettingsButton_Click(sender, e);
-            };
-            rootPanel.Children.Add(settingsRow);
-
-            flyout.Content = new ScrollViewer
-            {
-                MaxHeight = 350,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Content = rootPanel,
-            };
-            flyout.ShowAt(AddAccountButton);
+            AddProviderList.Children.Add(CreateAccordionSection("АГРЕГАТОРЫ И АГЕНТЫ", initiallyExpanded: false, aggregatorItems));
+            AddProviderList.Children.Add(keyPanel);
         }
 
         private static FrameworkElement CreateProviderVectorElement(ProviderId provider, double size)
@@ -1459,11 +1401,19 @@ namespace TaskbarQuota
                 int logicalH;
                 if (!_showingActivity && !_showingCost)
                 {
-                    int accCount = Math.Max(1, (DemoPreviewService.IsActive
-                        ? DemoPreviewService.GetDemoCodexProfiles()
-                        : CodexAccountSwitcher.LoadProfiles()).Count);
-                    logicalW = 376;
-                    logicalH = 102 + accCount * 54;
+                    if (_showingAddProvider)
+                    {
+                        logicalW = 376;
+                        logicalH = 414;
+                    }
+                    else
+                    {
+                        int accCount = Math.Max(1, (DemoPreviewService.IsActive
+                            ? DemoPreviewService.GetDemoCodexProfiles()
+                            : CodexAccountSwitcher.LoadProfiles()).Count);
+                        logicalW = 376;
+                        logicalH = 102 + accCount * 54;
+                    }
                 }
                 else
                 {

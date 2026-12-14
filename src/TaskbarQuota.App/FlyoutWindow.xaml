@@ -182,6 +182,60 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
+
+            <!-- In-place Add Provider view (no nested flyout, single clean scroll) -->
+            <Grid x:Name="AddProviderPanel" Visibility="Collapsed" RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <Button x:Name="AddProviderBackButton"
+                            Width="28" Height="28"
+                            MinWidth="0" MinHeight="0"
+                            Padding="0"
+                            CornerRadius="6"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Click="AddProviderBackButton_Click"
+                            ToolTipService.ToolTip="Назад к аккаунтам">
+                        <FontIcon Glyph="&#xE72B;" FontSize="12"/>
+                    </Button>
+                    <TextBlock Grid.Column="1"
+                               Text="Добавить провайдер"
+                               FontSize="13.5"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center"/>
+                    <Button Grid.Column="2"
+                            Width="28" Height="28"
+                            MinWidth="0" MinHeight="0"
+                            Padding="0"
+                            CornerRadius="6"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Click="SettingsButton_Click"
+                            ToolTipService.ToolTip="Все настройки">
+                        <FontIcon Glyph="&#xE713;" FontSize="12"/>
+                    </Button>
+                </Grid>
+
+                <Border Grid.Row="1"
+                        Height="1"
+                        Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                        Opacity="0.65"/>
+
+                <ScrollViewer x:Name="AddProviderScroll"
+                              Grid.Row="2"
+                              MaxHeight="336"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,0,6,0">
+                    <StackPanel x:Name="AddProviderList" Spacing="4"/>
+                </ScrollViewer>
+            </Grid>
+
             <controls:UpdateActionBar x:Name="UpdateBar" Visibility="Collapsed"/>
             <controls:StarPromptBar x:Name="StarPrompt" Visibility="Collapsed"/>
         </StackPanel>
