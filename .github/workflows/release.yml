@@ -109,27 +109,25 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $built.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $sizeMb = [math]::Round($built.Length / 1MB, 1)
 
-          $releaseBody = @"
-## QuotaBar v$semver — Windows Taskbar AI Quota Widget
-
-### Download / Скачать
-- **`$setupName`** ($sizeMb MB) — recommended Windows 10/11 x64 installer (auto-adds Start Menu shortcut & optional autostart)
-  - `sha256:$hash`
-
-> **Note:** SmartScreen may warn on unsigned open-source builds — click **More info** → **Run anyway**.
-
-### Highlights
-- **Single-line taskbar bar (`5H` / `W`)**: native DirectWrite rendering, color-coded remaining quota, countdown timers, and smooth loading spinners on startup & account switches.
-- **1-click ChatGPT / Codex multi-account switcher**: view `5H` & `W` per saved account right inside the popup, add accounts via browser OAuth (`+` → ChatGPT / Codex), and switch in 1 click.
-- **14 official AI providers in the `+` accordion**:
-  - **Frontier**: ChatGPT / Codex, Claude Code, Antigravity, Cursor, GitHub Copilot, Grok
-  - **Chinese Models**: Kimi, GLM (Z.ai), MiniMax (M Plan), DeepSeek (`USD`/`CNY` balance)
-  - **Aggregators & Agents**: OpenRouter (credits & key limits), Cline, OpenCode, Devin
-- **Local API Cost Tracker (`Cost`)** + low idle CPU (~0%) optimizations.
-
----
-Like **QuotaBar**? Consider starring [gepard1271-dot/QuotaBar](https://github.com/gepard1271-dot/QuotaBar)!
-"@
+          $body = @(
+            "## QuotaBar v$semver — Windows Taskbar AI Quota Widget",
+            "",
+            "### Download / Скачать",
+            "- **$setupName** ($sizeMb MB) — Windows 10/11 x64 installer (Start Menu shortcut + optional autostart)",
+            "  - ``sha256:$hash``",
+            "",
+            "> **Note:** SmartScreen may warn on unsigned open-source builds — click **More info** → **Run anyway**.",
+            "",
+            "### Highlights",
+            "- **Single-line taskbar bar (``5H`` / ``W``)**: native DirectWrite rendering, color-coded remaining quota, countdown timers, and smooth loading spinners on startup & account switches.",
+            "- **1-click ChatGPT / Codex multi-account switcher**: view ``5H`` & ``W`` per saved account right inside the popup, add accounts via browser OAuth (``+`` → ChatGPT / Codex), and switch in 1 click.",
+            "- **14 official AI providers in the ``+`` accordion**: Frontier (ChatGPT/Codex, Claude Code, Antigravity, Cursor, GitHub Copilot, Grok), Chinese Models (Kimi, GLM/Z.ai, MiniMax, DeepSeek), and Aggregators (OpenRouter, Cline, OpenCode, Devin).",
+            "- **Local API Cost Tracker (``Cost``)** + low idle CPU (~0%) optimizations.",
+            "",
+            "---",
+            "Like **QuotaBar**? Consider starring [gepard1271-dot/QuotaBar](https://github.com/gepard1271-dot/QuotaBar)!"
+          )
+          $releaseBody = $body -join "`n"
           Set-Content -Path artifacts/RELEASE_BODY.md -Value $releaseBody -Encoding utf8
 
       - name: Upload workflow artifact
