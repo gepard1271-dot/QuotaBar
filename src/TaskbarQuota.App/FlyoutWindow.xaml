@@ -8,9 +8,8 @@
     <Border x:Name="Root"
             Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}"
             BackgroundSizing="InnerBorderEdge"
-            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
-            BorderThickness="1"
-            CornerRadius="{StaticResource OverlayCornerRadius}">
+            BorderThickness="0"
+            CornerRadius="0">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="*"/>
@@ -79,47 +78,108 @@
             </ScrollViewer>
         </Grid>
 
-        <StackPanel Grid.Row="1" Margin="10,10,10,10" Spacing="8">
+        <StackPanel Grid.Row="1" Margin="14,12,14,12" Spacing="10">
             <Border x:Name="CodexAccountsCard"
                     Visibility="Visible"
                     Background="Transparent"
-                    Padding="2,0">
-                <StackPanel Spacing="8">
-                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4">
-                        <TextBlock Text="ChatGPT / Codex"
-                                   FontSize="13"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center"/>
-                        <TextBlock x:Name="CodexSwitchStatus"
-                                   Grid.Column="1"
-                                   FontSize="11"
-                                   Opacity="0.75"
-                                   Margin="0,0,4,0"
-                                   VerticalAlignment="Center"/>
-                        <Button x:Name="CompactRefreshButton"
-                                Grid.Column="2"
-                                Width="28" Height="28"
-                                MinWidth="0" MinHeight="0"
-                                Padding="0"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Click="CompactRefreshButton_Click"
-                                ToolTipService.ToolTip="Обновить лимиты">
-                            <FontIcon Glyph="&#xE72C;" FontSize="12"/>
-                        </Button>
-                        <Button x:Name="CompactSettingsButton"
-                                Grid.Column="3"
-                                Width="28" Height="28"
-                                MinWidth="0" MinHeight="0"
-                                Padding="0"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Click="SettingsButton_Click"
-                                ToolTipService.ToolTip="Настройки">
-                            <FontIcon Glyph="&#xE713;" FontSize="12"/>
-                        </Button>
+                    Padding="0">
+                <StackPanel Spacing="10">
+                    <!-- Brand + Actions Header -->
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                        <Viewbox Width="20" Height="20"
+                                 HorizontalAlignment="Center"
+                                 VerticalAlignment="Center">
+                            <Canvas Width="100" Height="100">
+                                <Path x:Name="FlyoutBrandGlyph"
+                                      Fill="{ThemeResource TextFillColorPrimaryBrush}"/>
+                            </Canvas>
+                        </Viewbox>
+
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Text="QuotaBar"
+                                           FontSize="14"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"/>
+                                <Border x:Name="DemoModePill"
+                                        Visibility="Collapsed"
+                                        Background="#2CF59E0B"
+                                        BorderBrush="#66F59E0B"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="5,1"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="ДЕМО"
+                                               FontSize="9.5"
+                                               FontWeight="Bold"
+                                               Foreground="#FBBF24"/>
+                                </Border>
+                            </StackPanel>
+                            <TextBlock x:Name="FlyoutSubtitle"
+                                       Text="ChatGPT · Codex"
+                                       FontSize="11"
+                                       Opacity="0.62"/>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                            <Button x:Name="AddAccountButton"
+                                    Width="28" Height="28"
+                                    MinWidth="0" MinHeight="0"
+                                    Padding="0"
+                                    CornerRadius="6"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Click="AddAccountButton_Click"
+                                    ToolTipService.ToolTip="Добавить аккаунт или провайдер">
+                                <FontIcon Glyph="&#xE710;" FontSize="12"/>
+                            </Button>
+                            <Button x:Name="CompactRefreshButton"
+                                    Width="28" Height="28"
+                                    MinWidth="0" MinHeight="0"
+                                    Padding="0"
+                                    CornerRadius="6"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Click="CompactRefreshButton_Click"
+                                    ToolTipService.ToolTip="Обновить лимиты">
+                                <FontIcon Glyph="&#xE72C;" FontSize="12"/>
+                            </Button>
+                            <Button x:Name="CompactSettingsButton"
+                                    Width="28" Height="28"
+                                    MinWidth="0" MinHeight="0"
+                                    Padding="0"
+                                    CornerRadius="6"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Click="SettingsButton_Click"
+                                    ToolTipService.ToolTip="Настройки">
+                                <FontIcon Glyph="&#xE713;" FontSize="12"/>
+                            </Button>
+                        </StackPanel>
                     </Grid>
-                    <StackPanel x:Name="CodexAccountsList" Spacing="5"/>
+
+                    <Border Height="1"
+                            Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            Opacity="0.65"/>
+
+                    <!-- Accounts Section -->
+                    <StackPanel Spacing="6">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="АККАУНТЫ"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       CharacterSpacing="60"
+                                       Opacity="0.55"
+                                       VerticalAlignment="Center"/>
+                            <TextBlock x:Name="CodexSwitchStatus"
+                                       Grid.Column="1"
+                                       FontSize="11"
+                                       Foreground="#34D399"
+                                       Opacity="0.92"
+                                       VerticalAlignment="Center"/>
+                        </Grid>
+                        <StackPanel x:Name="CodexAccountsList" Spacing="6"/>
+                    </StackPanel>
                 </StackPanel>
             </Border>
             <controls:UpdateActionBar x:Name="UpdateBar" Visibility="Collapsed"/>

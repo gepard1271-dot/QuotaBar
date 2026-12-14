@@ -22,6 +22,7 @@ namespace TaskbarQuota
         private readonly DashboardViewModel _dashboardViewModel;
         private DashboardNavigationBinder? _navigationBinder;
         private bool _initialWindowSizeApplied;
+        private bool _preferSettingsOnLoad;
 
         public MainWindow()
         {
@@ -50,6 +51,15 @@ namespace TaskbarQuota
             Root.Loaded -= OnRootLoaded;
             ApplyInitialWindowSize();
             _navigationBinder?.SetProviderPageActive(false);
+            if (_preferSettingsOnLoad)
+            {
+                _preferSettingsOnLoad = false;
+                if (Nav.SettingsItem is not null)
+                    Nav.SelectedItem = Nav.SettingsItem;
+                if (ContentFrame.CurrentSourcePageType != typeof(SettingsPage))
+                    ContentFrame.Navigate(typeof(SettingsPage), null, new SuppressNavigationTransitionInfo());
+                return;
+            }
             Nav.SelectedItem = CostNavigationItem;
             if (ContentFrame.CurrentSourcePageType != typeof(CostPage))
                 ContentFrame.Navigate(typeof(CostPage), null, new SuppressNavigationTransitionInfo());
@@ -78,7 +88,7 @@ namespace TaskbarQuota
             SetTitleBar(AppTitleBar);
 
             var appWindow = GetAppWindow();
-            appWindow.Title = "TaskbarQuota";
+            appWindow.Title = "QuotaBar";
             appWindow.Closing += MainAppWindow_Closing;
             SetWindowIcon();
             if (appWindow.TitleBar is { } tb)
@@ -129,6 +139,7 @@ namespace TaskbarQuota
 
         public void ShowSettings()
         {
+            _preferSettingsOnLoad = true;
             ShowFromTray();
             _navigationBinder?.SetProviderPageActive(false);
             var info = new SuppressNavigationTransitionInfo();

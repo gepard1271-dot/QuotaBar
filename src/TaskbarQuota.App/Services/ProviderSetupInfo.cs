@@ -20,6 +20,9 @@ internal static class ProviderSetupInfo
         ProviderId.ClinePass => "https://app.cline.bot/dashboard/subscription",
         ProviderId.Zai => "https://z.ai",
         ProviderId.Kimi => "https://www.kimi.com/code/console",
+        ProviderId.DeepSeek => "https://platform.deepseek.com/api_keys",
+        ProviderId.MiniMax => "https://platform.minimax.io",
+        ProviderId.OpenRouter => "https://openrouter.ai/settings/keys",
         _ => null,
     };
 }

@@ -20,6 +20,9 @@ namespace TaskbarQuota.Usage
         ClinePass,
         Zai,
         Kimi,
+        DeepSeek,
+        MiniMax,
+        OpenRouter,
     }
 
     /// <summary>A single rate-limit window (for example session or weekly), expressed as percent used.</summary>

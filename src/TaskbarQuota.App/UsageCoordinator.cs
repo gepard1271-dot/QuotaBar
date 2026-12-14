@@ -48,8 +48,8 @@ namespace TaskbarQuota
         // Synara's composer store writes through a 300 ms debounce. Filesystem events still publish as
         // soon as Chromium flushes, while this poll is only a fallback for missed/coalesced events.
         private static readonly TimeSpan SynaraPollInterval = TimeSpan.FromMilliseconds(100);
-        private static readonly TimeSpan DetectTickIntervalFast = TimeSpan.FromMilliseconds(500);
-        private static readonly TimeSpan DetectTickIntervalRelaxed = TimeSpan.FromMilliseconds(1500);
+        private static readonly TimeSpan DetectTickIntervalFast = TimeSpan.FromMilliseconds(2000);
+        private static readonly TimeSpan DetectTickIntervalRelaxed = TimeSpan.FromMilliseconds(5000);
         private readonly object _timerGate = new();
         private int _detectPeriodRelaxed;
         private IntPtr _adaptiveLastForegroundHwnd;
@@ -214,6 +214,27 @@ namespace TaskbarQuota
         /// <summary>Raised when <see cref="IsActiveTileAllowedByFocus"/> flips, so the widget can re-sync.</summary>
         public event Action<bool>? ProviderForegroundChanged;
 
+        private readonly object _refreshingLock = new();
+        private readonly HashSet<ProviderId> _refreshingProviders = new();
+
+        /// <summary>Raised when a provider begins or finishes an explicit refresh or account switch.</summary>
+        public event Action<ProviderId, bool>? ProviderRefreshingChanged;
+
+        public bool IsProviderRefreshing(ProviderId id)
+        {
+            lock (_refreshingLock)
+                return _refreshingProviders.Contains(id);
+        }
+
+        public void SetProviderRefreshing(ProviderId id, bool refreshing)
+        {
+            bool changed;
+            lock (_refreshingLock)
+                changed = refreshing ? _refreshingProviders.Add(id) : _refreshingProviders.Remove(id);
+            if (changed)
+                ProviderRefreshingChanged?.Invoke(id, refreshing);
+        }
+
         /// <summary>
         /// Called by the taskbar layer's foreground hook the instant Windows switches windows. Re-runs
         /// detection off the UI thread (it can hit WMI) so leaving or returning to a provider app is
@@ -363,16 +384,14 @@ namespace TaskbarQuota
         public void Start()
         {
             if (_timer != null) return;
-            // Warm WMI off-thread so the first terminal detection isn't blocked by COM cold start.
-            _ = Task.Run(() => _detector.Prewarm());
             _detector.OpenCodeModelStateChanged += OnOpenCodeModelStateChanged;
             _detector.StartOpenCodeModelStateWatcher();
             _detector.ClineProviderStateChanged += OnClineProviderStateChanged;
             _detector.StartClineStateWatcher();
             _detector.SynaraStateChanged += OnSynaraStateChanged;
             _detector.StartSynaraStateWatcher();
-            // Fast tick for snappy active-app switching; usage fetches respect per-result cache TTL (60s ok, 5m on 429).
-            _timer = new Timer(_ => _ = TickAsync(), null, TimeSpan.FromMilliseconds(250), DetectTickIntervalFast);
+            // Relaxed tick keeps idle CPU near 0% while usage fetches respect per-result 60s TTL.
+            _timer = new Timer(_ => _ = TickAsync(), null, TimeSpan.FromMilliseconds(300), DetectTickIntervalFast);
             // Low-latency Synara poll while Synara/T3 is foreground (file watcher stays primary). Disarmed at
             // idle so GetForegroundWindow/OpenProcess is not hammered ~10/s when another app has focus.
             _synaraPollTimer = new Timer(_ => PollSynaraSwitch(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);

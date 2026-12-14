@@ -3,6 +3,7 @@
 [Oo]bj/
 publish/
 artifacts/
+*.zip
 __pycache__/
 *.pyc
 [Dd]ebug/

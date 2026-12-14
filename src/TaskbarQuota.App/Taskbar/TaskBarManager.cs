@@ -277,6 +277,7 @@ namespace TaskbarQuota.Taskbar
                     || _floatingWindow?.IsDragging == true;
                 WidgetSettingsService.Changed += OnWidgetSettingsChanged;
                 ProviderDisplayOrderService.Changed += OnWidgetSettingsChanged;
+                DemoPreviewService.Changed += OnDemoPreviewChanged;
                 App.Quitting += OnQuitting;
                 // Installed from the UI thread on purpose: WINEVENT_OUTOFCONTEXT callbacks arrive through
                 // that thread's message pump, which this one has and background threads do not.
@@ -333,7 +334,6 @@ namespace TaskbarQuota.Taskbar
                     EnsureWidgets();
                 }
                 SyncWidgetState(allowEmptyActivityGrace);
-                ScheduleFloatingPrewarm();
             }
         }
 
@@ -394,7 +394,9 @@ namespace TaskbarQuota.Taskbar
                 return false;
 
             var coordinator = UsageCoordinator.Instance;
-            var providers = ProviderDisplayOrderService.Sort(coordinator.WidgetDisplayProviders);
+            var providers = DemoPreviewService.IsActive
+                ? DemoPreviewService.GetDemoProviders()
+                : ProviderDisplayOrderService.Sort(coordinator.WidgetDisplayProviders);
             SyncFloatingActivity(allowEmptyActivityGrace);
             _floatingWindow.SetDisplayProviders(providers, coordinator.ActiveProvider);
 
@@ -424,7 +426,9 @@ namespace TaskbarQuota.Taskbar
                 return;
 
             var coordinator = UsageCoordinator.Instance;
-            var providers = ProviderDisplayOrderService.Sort(coordinator.WidgetDisplayProviders);
+            var providers = DemoPreviewService.IsActive
+                ? DemoPreviewService.GetDemoProviders()
+                : ProviderDisplayOrderService.Sort(coordinator.WidgetDisplayProviders);
 
             bool needsFetch = false;
             foreach (var provider in providers)
@@ -1150,7 +1154,9 @@ namespace TaskbarQuota.Taskbar
                 return;
 
             var coordinator = UsageCoordinator.Instance;
-            var providers = ProvidersForWidget(widget, coordinator.WidgetDisplayProviders);
+            var providers = DemoPreviewService.IsActive
+                ? DemoPreviewService.GetDemoProviders()
+                : ProvidersForWidget(widget, coordinator.WidgetDisplayProviders);
             var sourceActivity = AgentActivityService.Instance.Snapshot;
             var activity = ActivityForWidget(widget, sourceActivity);
 
@@ -1199,6 +1205,8 @@ namespace TaskbarQuota.Taskbar
         /// </summary>
         private static UsageResult? HydrateResult(UsageCoordinator coordinator, ProviderId provider)
         {
+            if (DemoPreviewService.IsActive && DemoPreviewService.TryGetDemoResult(provider, out var demoResult))
+                return demoResult;
             if (coordinator.Service.TryGetCached(provider, out var cached))
                 return cached;
             // A failed refresh is cached deliberately. Prefer that current failure over LastState,
@@ -1354,6 +1362,8 @@ namespace TaskbarQuota.Taskbar
         /// </summary>
         private static void ApplyStateChanged(UsageResult result)
         {
+            if (DemoPreviewService.IsActive)
+                return;
             var coordinator = UsageCoordinator.Instance;
             var allProviders = coordinator.WidgetDisplayProviders;
             var activity = AgentActivityService.Instance.Snapshot;
@@ -1544,6 +1554,9 @@ namespace TaskbarQuota.Taskbar
         /// Tears down timers, watchers, tray UI, and widget/floating surfaces during application quit. Resets
         /// widget snapshot scratch buffers so a late timer tick cannot observe stale depth after shutdown.
         /// </summary>
+        private static void OnDemoPreviewChanged()
+            => _dispatcher?.TryEnqueue(() => SyncWidgetState());
+
         private static void OnQuitting()
         {
             UsageCoordinator.Instance.StateChanged -= OnStateChanged;
@@ -1555,6 +1568,7 @@ namespace TaskbarQuota.Taskbar
             UsageCoordinator.Instance.IsOwnUiEngaged = null;
             WidgetSettingsService.Changed -= OnWidgetSettingsChanged;
             ProviderDisplayOrderService.Changed -= OnWidgetSettingsChanged;
+            DemoPreviewService.Changed -= OnDemoPreviewChanged;
             _initialized = false;
             Interlocked.Exchange(ref _uiWatchdogStopping, 1);
             _uiWatchdogTimer?.Dispose();

@@ -66,6 +66,9 @@ internal static class ProviderInstallDetector
             || !string.IsNullOrWhiteSpace(CredentialStore.Instance.For(ProviderId.OpenCode).CookieHeader),
         ProviderId.OpenCodeGo => IsCliAvailable("opencode") || HasOpenCodeGoKey(),
         ProviderId.Cline or ProviderId.ClinePass => IsCliAvailable("cline") || File.Exists(ClineProvidersPath()),
+        ProviderId.DeepSeek => DeepSeekProvider.TryLoadApiKey() is { Length: > 0 },
+        ProviderId.MiniMax => MiniMaxProvider.TryLoadApiKey() is { Length: > 0 },
+        ProviderId.OpenRouter => OpenRouterProvider.TryLoadApiKey() is { Length: > 0 },
         _ => true,
     };
 
@@ -88,6 +91,9 @@ internal static class ProviderInstallDetector
             || HasCachedCli("opencode"),
         ProviderId.OpenCodeGo => HasOpenCodeGoKey() || HasCachedCli("opencode"),
         ProviderId.Cline or ProviderId.ClinePass => File.Exists(ClineProvidersPath()) || HasCachedCli("cline"),
+        ProviderId.DeepSeek => DeepSeekProvider.TryLoadApiKey() is { Length: > 0 },
+        ProviderId.MiniMax => MiniMaxProvider.TryLoadApiKey() is { Length: > 0 },
+        ProviderId.OpenRouter => OpenRouterProvider.TryLoadApiKey() is { Length: > 0 },
         _ => true,
     };
 
@@ -118,6 +124,9 @@ internal static class ProviderInstallDetector
         ProviderId.OpenCode => "Sign in at opencode.ai or paste cookies via Fix.",
         ProviderId.OpenCodeGo => "Sign in to OpenCode Go or set OPENCODE_API_KEY.",
         ProviderId.Cline or ProviderId.ClinePass => "Install the Cline CLI (npm i -g cline) and sign in.",
+        ProviderId.DeepSeek => "Добавьте DEEPSEEK_API_KEY через кнопку «+» → Китайские модели.",
+        ProviderId.MiniMax => "Добавьте MINIMAX_API_KEY через кнопку «+» → Китайские модели.",
+        ProviderId.OpenRouter => "Добавьте OPENROUTER_API_KEY через кнопку «+» → Агрегаторы.",
         _ => "Set up this provider to see usage here.",
     };
 

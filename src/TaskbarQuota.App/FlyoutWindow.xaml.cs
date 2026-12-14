@@ -42,6 +42,8 @@ namespace TaskbarQuota
         private bool _sizeHooksRegistered;
         private bool _applyingBounds;
         private bool _suppressSurfaceControlEvents;
+        private bool _isMenuFlyoutOpen;
+        private bool _isAddingAccount;
         private DispatcherQueueTimer? _boundsUpdateTimer;
         private readonly DispatcherQueueTimer _activityElapsedTimer;
         private readonly List<(TextBlock Text, AgentActivityItem Item)> _activityMetadataBlocks = new();
@@ -58,6 +60,9 @@ namespace TaskbarQuota
         public FlyoutWindow()
         {
             InitializeComponent();
+            if (Ui.ParseFreshGeometry(ProviderGlyphs.Data[ProviderId.Codex]) is { } codexLogo)
+                FlyoutBrandGlyph.Data = codexLogo;
+            DemoPreviewService.Changed += OnDemoPreviewChanged;
             BuildFloatingOpacitySlider();
             UpdateActivityControls();
             UpdateSurfaceControls();
@@ -74,7 +79,6 @@ namespace TaskbarQuota
             _activityElapsedTimer = DispatcherQueue.CreateTimer();
             _activityElapsedTimer.Interval = TimeSpan.FromSeconds(30);
             _activityElapsedTimer.Tick += (_, _) => RefreshActivityElapsed();
-            _activityElapsedTimer.Start();
 
             SystemBackdrop = new DesktopAcrylicBackdrop();
             ThemeService.Register(Root);
@@ -95,12 +99,6 @@ namespace TaskbarQuota
             // itself is explicitly opened.
             appWindow.IsShownInSwitchers = false;
             appWindow.SetPresenter(presenter);
-            var cornerPreference = DwmWindowCornerPreference.Round;
-            _ = DwmApi.DwmSetWindowAttribute(
-                Win32Interop.GetWindowFromWindowId(appWindow.Id),
-                DwmApi.DWMWA_WINDOW_CORNER_PREFERENCE,
-                ref cornerPreference,
-                sizeof(int));
 
             Activated += OnActivated;
             Closed += OnClosed;
@@ -118,6 +116,7 @@ namespace TaskbarQuota
             Activated -= OnActivated;
             ThemeService.Unregister(Root);
             WidgetSettingsService.Changed -= OnWidgetSettingsChanged;
+            DemoPreviewService.Changed -= OnDemoPreviewChanged;
             AgentActivityService.Instance.Changed -= OnActivityChanged;
             _dashboardViewModel.Cards.CollectionChanged -= DashboardCards_CollectionChanged;
             _dashboardViewModel.SelectedCardChanged -= DashboardSelectedCardChanged;
@@ -138,6 +137,8 @@ namespace TaskbarQuota
         private void OnActivated(object sender, WindowActivatedEventArgs args)
         {
             Log.Debug($"[cost-flyout] activated state={args.WindowActivationState} showingCost={_showingCost} shown={_shown} foreground=0x{User32.GetForegroundWindow().ToInt64():X} widget=0x{_widgetHandle.ToInt64():X}");
+            if (_isMenuFlyoutOpen)
+                return;
             if (args.WindowActivationState == WindowActivationState.Deactivated
                 && User32.GetForegroundWindow() != _widgetHandle
                 && !IsPointerOverWidget())
@@ -145,6 +146,13 @@ namespace TaskbarQuota
                 Hide();
             }
         }
+
+        private void OnDemoPreviewChanged()
+            => DispatcherQueue.TryEnqueue(() =>
+            {
+                RebuildCodexAccountsPanel();
+                ScheduleFlyoutBoundsUpdate();
+            });
 
         public void ToggleAbove(IntPtr widgetHandle, ProviderId provider)
         {
@@ -256,6 +264,7 @@ namespace TaskbarQuota
         {
             Log.Debug("[cost-flyout] present above");
             _shown = true;
+            SyncActiveCodexSnapshotToProfiles();
             RebuildCodexAccountsPanel();
             UpdateSurfaceControls();
             ApplyFlyoutBounds();
@@ -263,76 +272,658 @@ namespace TaskbarQuota
             ActivateFlyout();
             ScheduleFlyoutBoundsUpdate();
 
-            _ = UpdateAvailabilityService.Instance.CheckSilentlyAsync();
+            if (!DemoPreviewService.IsActive)
+                _ = ProbeInactiveAndRefreshUiAsync(force: false);
+        }
+
+        private static void SyncActiveCodexSnapshotToProfiles()
+        {
+            if (DemoPreviewService.IsActive)
+                return;
+            if (UsageCoordinator.Instance.Service.TryGetCached(ProviderId.Codex, out var cached)
+                && cached.Ok && cached.Fetch is { } fetch)
+            {
+                CodexAccountSwitcher.SaveActiveQuotaSnapshot(fetch.Usage);
+            }
+        }
+
+        private async System.Threading.Tasks.Task ProbeInactiveAndRefreshUiAsync(bool force)
+        {
+            try
+            {
+                bool updated = await CodexAccountSwitcher.ProbeInactiveAccountsAsync(force);
+                if (updated)
+                    DispatcherQueue.TryEnqueue(RebuildCodexAccountsPanel);
+            }
+            catch
+            {
+                // Best-effort background probe for inactive cards.
+            }
         }
 
         private async void CompactRefreshButton_Click(object sender, RoutedEventArgs e)
         {
+            if (DemoPreviewService.IsActive)
+            {
+                CodexSwitchStatus.Text = "Демо-режим";
+                return;
+            }
             CodexSwitchStatus.Text = "Обновляю…";
-            await _dashboardViewModel.RefreshAsync();
+            UsageCoordinator.Instance.SetProviderRefreshing(ProviderId.Codex, true);
+            try
+            {
+                await _dashboardViewModel.RefreshAsync();
+                SyncActiveCodexSnapshotToProfiles();
+                RebuildCodexAccountsPanel();
+                await ProbeInactiveAndRefreshUiAsync(force: true);
+            }
+            finally
+            {
+                UsageCoordinator.Instance.SetProviderRefreshing(ProviderId.Codex, false);
+            }
             CodexSwitchStatus.Text = string.Empty;
+        }
+
+        private void AddAccountButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isAddingAccount)
+                return;
+
+            var flyout = new Flyout
+            {
+                Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedRight,
+            };
+            flyout.Opening += (_, _) => _isMenuFlyoutOpen = true;
+            flyout.Closed += (_, _) => _isMenuFlyoutOpen = false;
+
+            var rootPanel = new StackPanel
+            {
+                Width = 264,
+                Spacing = 4,
+            };
+
+            // Inline API-key input panel (hidden until user picks an API-key provider like Kimi/GLM/DeepSeek).
+            ProviderId? pendingKeyProvider = null;
+            var keyPanel = new Border
+            {
+                Visibility = Visibility.Collapsed,
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(9, 8, 9, 8),
+                Margin = new Thickness(0, 4, 0, 2),
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(18, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(30, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+            };
+            var keyTitle = new TextBlock
+            {
+                FontSize = 11.5,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            };
+            var keyInput = new PasswordBox
+            {
+                PlaceholderText = "Вставьте API-ключ…",
+                FontSize = 12,
+            };
+            var keySaveBtn = new Button
+            {
+                Content = "Подключить",
+                FontSize = 11.5,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 5, 10, 5),
+            };
+            keySaveBtn.Click += async (_, _) =>
+            {
+                if (pendingKeyProvider is not { } targetProvider)
+                    return;
+                if (CodexAccountSwitcher.SaveApiKeyAndEnableProvider(targetProvider, keyInput.Password, out string msg))
+                {
+                    flyout.Hide();
+                    if (DemoPreviewService.IsActive)
+                        DemoPreviewService.SetPreset(DemoPreset.Off);
+                    CodexSwitchStatus.Text = msg;
+                    UsageCoordinator.Instance.SetProviderRefreshing(targetProvider, true);
+                    try
+                    {
+                        await _dashboardViewModel.RefreshAsync();
+                    }
+                    finally
+                    {
+                        UsageCoordinator.Instance.SetProviderRefreshing(targetProvider, false);
+                    }
+                }
+                else
+                {
+                    keyTitle.Text = msg;
+                }
+            };
+            var keyStack = new StackPanel { Spacing = 6 };
+            keyStack.Children.Add(keyTitle);
+            keyStack.Children.Add(keyInput);
+            keyStack.Children.Add(keySaveBtn);
+            keyPanel.Child = keyStack;
+
+            void OpenKeyInput(ProviderId provider, string label, string envHint)
+            {
+                pendingKeyProvider = provider;
+                keyTitle.Text = $"{label} · {envHint}";
+                keyInput.Password = string.Empty;
+                keyPanel.Visibility = Visibility.Visible;
+                keyInput.Focus(FocusState.Programmatic);
+            }
+
+            Button CreateProviderRow(ProviderId provider, string title, string subtitle, Action onClick)
+            {
+                var rowGrid = new Grid
+                {
+                    ColumnSpacing = 10,
+                    ColumnDefinitions =
+                    {
+                        new ColumnDefinition { Width = new GridLength(20) },
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                    },
+                };
+
+                var iconView = CreateProviderVectorElement(provider, 16);
+                Grid.SetColumn(iconView, 0);
+                rowGrid.Children.Add(iconView);
+
+                var textStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                textStack.Children.Add(new TextBlock
+                {
+                    Text = title,
+                    FontSize = 12.5,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+                });
+                textStack.Children.Add(new TextBlock
+                {
+                    Text = subtitle,
+                    FontSize = 10.5,
+                    Opacity = 0.58,
+                });
+                Grid.SetColumn(textStack, 1);
+                rowGrid.Children.Add(textStack);
+
+                var btn = new Button
+                {
+                    Content = rowGrid,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Background = new SolidColorBrush(Colors.Transparent),
+                    BorderThickness = new Thickness(0),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(7, 4, 7, 4),
+                    MinHeight = 0,
+                };
+                btn.Click += (_, _) => onClick();
+                return btn;
+            }
+
+            StackPanel CreateAccordionSection(string headerText, bool initiallyExpanded, IEnumerable<UIElement> items)
+            {
+                var wrapper = new StackPanel { Spacing = 3 };
+                bool expanded = initiallyExpanded;
+                var chevron = new TextBlock
+                {
+                    Text = expanded ? "▾" : "▸",
+                    FontSize = 11,
+                    Opacity = 0.65,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Width = 12,
+                };
+                var headerContent = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                headerContent.Children.Add(chevron);
+                headerContent.Children.Add(new TextBlock
+                {
+                    Text = headerText,
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Opacity = 0.72,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+
+                var itemsHost = new StackPanel
+                {
+                    Spacing = 2,
+                    Visibility = expanded ? Visibility.Visible : Visibility.Collapsed,
+                };
+                foreach (var item in items)
+                    itemsHost.Children.Add(item);
+
+                var headerBtn = new Button
+                {
+                    Content = headerContent,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Background = new SolidColorBrush(Colors.Transparent),
+                    BorderThickness = new Thickness(0),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(6, 4, 6, 4),
+                    MinHeight = 0,
+                };
+                headerBtn.Click += (_, _) =>
+                {
+                    expanded = !expanded;
+                    chevron.Text = expanded ? "▾" : "▸";
+                    itemsHost.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+                };
+
+                wrapper.Children.Add(headerBtn);
+                wrapper.Children.Add(itemsHost);
+                return wrapper;
+            }
+
+            // Section 1: Frontier models (expanded by default).
+            var frontierItems = new UIElement[]
+            {
+                CreateProviderRow(ProviderId.Codex, "ChatGPT / Codex", "Вход в браузере (5H / W)", () =>
+                {
+                    flyout.Hide();
+                    _ = StartProviderLoginAsync(ProviderId.Codex, "ChatGPT / Codex");
+                }),
+                CreateProviderRow(ProviderId.Claude, "Claude Code", "Вход через CLI (5H / W)", () =>
+                {
+                    flyout.Hide();
+                    _ = StartProviderLoginAsync(ProviderId.Claude, "Claude Code");
+                }),
+                CreateProviderRow(ProviderId.Antigravity, "Antigravity", "Вход через agy CLI (5H / W)", () =>
+                {
+                    flyout.Hide();
+                    _ = StartProviderLoginAsync(ProviderId.Antigravity, "Antigravity");
+                }),
+                CreateProviderRow(ProviderId.Cursor, "Cursor", "IDE · Grok Bot / подписка", () =>
+                {
+                    flyout.Hide();
+                    _ = StartProviderLoginAsync(ProviderId.Cursor, "Cursor");
+                }),
+                CreateProviderRow(ProviderId.Copilot, "GitHub Copilot", "Вход через gh CLI", () =>
+                {
+                    flyout.Hide();
+                    _ = StartProviderLoginAsync(ProviderId.Copilot, "GitHub Copilot");
+                }),
+                CreateProviderRow(ProviderId.Grok, "Grok", "xAI · CLI / подписка", () =>
+                {
+                    flyout.Hide();
+                    _ = StartProviderLoginAsync(ProviderId.Grok, "Grok");
+                }),
+            };
+            rootPanel.Children.Add(CreateAccordionSection("ФРОНТИРНЫЕ МОДЕЛИ", initiallyExpanded: true, frontierItems));
+
+            rootPanel.Children.Add(new Border
+            {
+                Height = 1,
+                Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
+                Opacity = 0.6,
+                Margin = new Thickness(4, 2, 4, 2),
+            });
+
+            // Section 2: Chinese models (collapsed by default, expands on click).
+            var chineseItems = new UIElement[]
+            {
+                CreateProviderRow(ProviderId.Kimi, "Kimi", "5H / W · API-ключ или CLI", () =>
+                    OpenKeyInput(ProviderId.Kimi, "Kimi Code", "KIMI_CODE_API_KEY")),
+                CreateProviderRow(ProviderId.Zai, "GLM (Z.ai)", "5H / W · Coding Plan API-ключ", () =>
+                    OpenKeyInput(ProviderId.Zai, "GLM (Z.ai)", "ZAI_API_KEY")),
+                CreateProviderRow(ProviderId.MiniMax, "MiniMax", "5H / W · M Plan API-ключ", () =>
+                    OpenKeyInput(ProviderId.MiniMax, "MiniMax", "MINIMAX_API_KEY")),
+                CreateProviderRow(ProviderId.DeepSeek, "DeepSeek", "Баланс $/¥ · API-ключ", () =>
+                    OpenKeyInput(ProviderId.DeepSeek, "DeepSeek", "DEEPSEEK_API_KEY")),
+            };
+            rootPanel.Children.Add(CreateAccordionSection("КИТАЙСКИЕ МОДЕЛИ", initiallyExpanded: false, chineseItems));
+
+            rootPanel.Children.Add(new Border
+            {
+                Height = 1,
+                Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
+                Opacity = 0.6,
+                Margin = new Thickness(4, 2, 4, 2),
+            });
+
+            // Section 3: Aggregators & coding agents (collapsed by default).
+            var aggregatorItems = new UIElement[]
+            {
+                CreateProviderRow(ProviderId.OpenRouter, "OpenRouter", "Баланс $ · любой API-ключ", () =>
+                    OpenKeyInput(ProviderId.OpenRouter, "OpenRouter", "OPENROUTER_API_KEY")),
+                CreateProviderRow(ProviderId.Cline, "Cline / Cline Pass", "CLI · кредиты / подписка", () =>
+                {
+                    flyout.Hide();
+                    _ = StartProviderLoginAsync(ProviderId.Cline, "Cline");
+                }),
+                CreateProviderRow(ProviderId.OpenCode, "OpenCode", "Zen / Go · CLI / ключ", () =>
+                {
+                    flyout.Hide();
+                    _ = StartProviderLoginAsync(ProviderId.OpenCode, "OpenCode");
+                }),
+                CreateProviderRow(ProviderId.Devin, "Devin", "CLI / ACU", () =>
+                {
+                    flyout.Hide();
+                    _ = StartProviderLoginAsync(ProviderId.Devin, "Devin");
+                }),
+            };
+            rootPanel.Children.Add(CreateAccordionSection("АГРЕГАТОРЫ И АГЕНТЫ", initiallyExpanded: false, aggregatorItems));
+            rootPanel.Children.Add(keyPanel);
+
+            rootPanel.Children.Add(new Border
+            {
+                Height = 1,
+                Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
+                Opacity = 0.6,
+                Margin = new Thickness(4, 2, 4, 2),
+            });
+
+            var settingsRow = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = new SolidColorBrush(Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 5, 8, 5),
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children =
+                    {
+                        new FontIcon { Glyph = "\uE713", FontSize = 12, Opacity = 0.75 },
+                        new TextBlock { Text = "Все настройки провайдеров…", FontSize = 11.5, Opacity = 0.8 },
+                    },
+                },
+            };
+            settingsRow.Click += (_, _) =>
+            {
+                flyout.Hide();
+                SettingsButton_Click(sender, e);
+            };
+            rootPanel.Children.Add(settingsRow);
+
+            flyout.Content = new ScrollViewer
+            {
+                MaxHeight = 350,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = rootPanel,
+            };
+            flyout.ShowAt(AddAccountButton);
+        }
+
+        private static FrameworkElement CreateProviderVectorElement(ProviderId provider, double size)
+        {
+            if (ProviderGlyphs.Data.TryGetValue(provider, out var pathData)
+                && Ui.ParseFreshGeometry(pathData) is { } geometry)
+            {
+                Brush fill = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+                if (WidgetSettingsService.DefaultProviderIconColorHex(provider) is { } hex
+                    && hex.Length == 7 && hex[0] == '#'
+                    && int.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber,
+                        System.Globalization.CultureInfo.InvariantCulture, out int rgb))
+                {
+                    fill = new SolidColorBrush(Windows.UI.Color.FromArgb(
+                        255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+                }
+
+                var path = new Path
+                {
+                    Data = geometry,
+                    Fill = fill,
+                    Stretch = Stretch.Uniform,
+                    Width = size,
+                    Height = size,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                return new Grid
+                {
+                    Width = size,
+                    Height = size,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Children = { path },
+                };
+            }
+
+            return new FontIcon { Glyph = "\uE710", FontSize = 13 };
+        }
+
+        private async System.Threading.Tasks.Task StartProviderLoginAsync(ProviderId provider, string title)
+        {
+            if (_isAddingAccount)
+                return;
+
+            _isAddingAccount = true;
+            AddAccountButton.IsEnabled = false;
+            CodexSwitchStatus.Text = $"Вход: {title}…";
+            try
+            {
+                if (DemoPreviewService.IsActive)
+                    DemoPreviewService.SetPreset(DemoPreset.Off);
+
+                var (ok, message) = await CodexAccountSwitcher.LoginProviderAsync(provider);
+                CodexSwitchStatus.Text = message;
+                RebuildCodexAccountsPanel();
+                ScheduleFlyoutBoundsUpdate();
+
+                if (ok)
+                {
+                    UsageCoordinator.Instance.SetProviderRefreshing(provider, true);
+                    try
+                    {
+                        await _dashboardViewModel.RefreshAsync();
+                    }
+                    finally
+                    {
+                        UsageCoordinator.Instance.SetProviderRefreshing(provider, false);
+                    }
+                }
+            }
+            finally
+            {
+                _isAddingAccount = false;
+                AddAccountButton.IsEnabled = true;
+            }
+        }
+
+        private static SolidColorBrush QuotaPercentBrush(double remaining)
+        {
+            if (remaining >= 50.0)
+                return new SolidColorBrush(Windows.UI.Color.FromArgb(255, 52, 211, 153));
+            if (remaining >= 20.0)
+                return new SolidColorBrush(Windows.UI.Color.FromArgb(255, 251, 191, 36));
+            return new SolidColorBrush(Windows.UI.Color.FromArgb(255, 248, 113, 113));
+        }
+
+        private static FrameworkElement BuildAccountQuotaPill(double? fiveH, double? weekly)
+        {
+            var stack = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Spacing = 8,
+            };
+
+            void AddMetric(string tag, double? rem)
+            {
+                var pair = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Spacing = 3,
+                };
+                pair.Children.Add(new TextBlock
+                {
+                    Text = tag,
+                    FontSize = 10.5,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Opacity = 0.58,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                pair.Children.Add(new TextBlock
+                {
+                    Text = rem is { } v ? $"{Math.Round(v):0}%" : "…",
+                    FontSize = 11.5,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                    Foreground = rem is { } val
+                        ? QuotaPercentBrush(val)
+                        : new SolidColorBrush(Windows.UI.Color.FromArgb(140, 220, 226, 234)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                stack.Children.Add(pair);
+            }
+
+            AddMetric("5H", fiveH);
+            AddMetric("W", weekly);
+            return stack;
         }
 
         private void RebuildCodexAccountsPanel()
         {
-            var profiles = CodexAccountSwitcher.LoadProfiles();
+            bool isDemo = DemoPreviewService.IsActive;
+            DemoModePill.Visibility = isDemo ? Visibility.Visible : Visibility.Collapsed;
+            FlyoutSubtitle.Text = isDemo ? DemoPreviewService.CurrentLabel : "ChatGPT · Codex";
+
+            var headerProvider = DemoPreviewService.CurrentPreset switch
+            {
+                DemoPreset.Claude => ProviderId.Claude,
+                DemoPreset.Antigravity => ProviderId.Antigravity,
+                _ => ProviderId.Codex,
+            };
+            if (ProviderGlyphs.Data.TryGetValue(headerProvider, out var headerPath)
+                && Ui.ParseFreshGeometry(headerPath) is { } headerGeom)
+            {
+                FlyoutBrandGlyph.Data = headerGeom;
+            }
+
+            var profiles = isDemo
+                ? DemoPreviewService.GetDemoCodexProfiles()
+                : CodexAccountSwitcher.LoadProfiles();
+
+            double? liveFiveH = null;
+            double? liveWeekly = null;
+            if (!isDemo
+                && UsageCoordinator.Instance.Service.TryGetCached(ProviderId.Codex, out var cached)
+                && cached.Ok && cached.Fetch is { } fetch)
+            {
+                liveFiveH = Math.Clamp(100.0 - fetch.Usage.Primary.UsedPercent, 0, 100);
+                if (fetch.Usage.Secondary is { } sec)
+                    liveWeekly = Math.Clamp(100.0 - sec.UsedPercent, 0, 100);
+            }
+
             CodexAccountsList.Children.Clear();
             CodexAccountsCard.Visibility = Visibility.Visible;
             if (profiles.Count == 0)
             {
-                CodexAccountsList.Children.Add(new TextBlock
+                var emptyCard = new Border
                 {
-                    Text = "Нет сохранённых аккаунтов",
-                    FontSize = 12,
-                    Opacity = 0.7,
-                });
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(12, 10, 12, 10),
+                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(14, 255, 255, 255)),
+                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(20, 255, 255, 255)),
+                    BorderThickness = new Thickness(1),
+                    Child = new TextBlock
+                    {
+                        Text = "Нажмите «+» сверху, чтобы войти в аккаунт",
+                        FontSize = 12,
+                        Opacity = 0.72,
+                    },
+                };
+                CodexAccountsList.Children.Add(emptyCard);
                 return;
             }
+
             for (int i = 0; i < profiles.Count; i++)
             {
                 var p = profiles[i];
                 int index = i + 1;
-                var row = new Grid
+
+                var card = new Border
                 {
-                    ColumnDefinitions =
-                    {
-                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                        new ColumnDefinition { Width = GridLength.Auto },
-                    },
-                    Padding = new Thickness(8, 5, 8, 5),
-                    CornerRadius = new CornerRadius(6),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(10, 8, 10, 8),
                     Background = new SolidColorBrush(p.IsActive
-                        ? Windows.UI.Color.FromArgb(40, 52, 211, 153)
+                        ? Windows.UI.Color.FromArgb(26, 16, 185, 129)
+                        : Windows.UI.Color.FromArgb(14, 255, 255, 255)),
+                    BorderBrush = new SolidColorBrush(p.IsActive
+                        ? Windows.UI.Color.FromArgb(72, 16, 185, 129)
                         : Windows.UI.Color.FromArgb(20, 255, 255, 255)),
+                    BorderThickness = new Thickness(1),
                 };
 
-                var label = new TextBlock
+                var row = new Grid
                 {
-                    Text = $"{(p.IsActive ? "●" : "○")} #{index}  {CodexAccountSwitcher.ShortEmail(p.Email)}",
+                    ColumnSpacing = 10,
+                    ColumnDefinitions =
+                    {
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = GridLength.Auto },
+                    },
+                };
+
+                var statusDot = new Ellipse
+                {
+                    Width = 7,
+                    Height = 7,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Fill = new SolidColorBrush(p.IsActive
+                        ? Windows.UI.Color.FromArgb(255, 52, 211, 153)
+                        : Windows.UI.Color.FromArgb(70, 255, 255, 255)),
+                };
+                Grid.SetColumn(statusDot, 0);
+                row.Children.Add(statusDot);
+
+                var infoStack = new StackPanel
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Spacing = 1,
+                };
+                infoStack.Children.Add(new TextBlock
+                {
+                    Text = CodexAccountSwitcher.ShortEmail(p.Email),
                     FontSize = 12,
                     FontWeight = p.IsActive ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-                Grid.SetColumn(label, 0);
-                row.Children.Add(label);
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                });
+                string meta = string.IsNullOrWhiteSpace(p.Plan) ? $"#{index}" : $"#{index} · {p.Plan}";
+                infoStack.Children.Add(new TextBlock
+                {
+                    Text = meta,
+                    FontSize = 10,
+                    Opacity = 0.56,
+                });
+                Grid.SetColumn(infoStack, 1);
+                row.Children.Add(infoStack);
+
+                double? showFiveH = p.IsActive ? (liveFiveH ?? p.FiveHourRemaining) : p.FiveHourRemaining;
+                double? showWeekly = p.IsActive ? (liveWeekly ?? p.WeeklyRemaining) : p.WeeklyRemaining;
+                var quotaView = BuildAccountQuotaPill(showFiveH, showWeekly);
+                Grid.SetColumn(quotaView, 2);
+                row.Children.Add(quotaView);
 
                 if (p.IsActive)
                 {
                     var badge = new Border
                     {
-                        Background = new SolidColorBrush(Windows.UI.Color.FromArgb(55, 16, 185, 129)),
-                        CornerRadius = new CornerRadius(4),
-                        Padding = new Thickness(7, 2, 7, 2),
+                        Background = new SolidColorBrush(Windows.UI.Color.FromArgb(42, 16, 185, 129)),
+                        BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(75, 52, 211, 153)),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(8, 3, 8, 3),
                         VerticalAlignment = VerticalAlignment.Center,
                         Child = new TextBlock
                         {
                             Text = "working",
-                            FontSize = 11,
+                            FontSize = 10.5,
                             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                             Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 52, 211, 153)),
                         },
                     };
-                    Grid.SetColumn(badge, 1);
+                    Grid.SetColumn(badge, 3);
                     row.Children.Add(badge);
                 }
                 else
@@ -341,18 +932,34 @@ namespace TaskbarQuota
                     {
                         Content = "Выбрать",
                         FontSize = 11,
-                        Padding = new Thickness(8, 2, 8, 2),
+                        CornerRadius = new CornerRadius(6),
+                        Padding = new Thickness(9, 4, 9, 4),
                         MinHeight = 0,
                         VerticalAlignment = VerticalAlignment.Center,
                     };
                     string targetId = p.Id;
                     btn.Click += async (_, _) =>
                     {
+                        if (DemoPreviewService.IsActive)
+                        {
+                            CodexSwitchStatus.Text = "Демо-режим";
+                            return;
+                        }
                         if (CodexAccountSwitcher.SwitchTo(targetId, out string msg))
                         {
                             CodexSwitchStatus.Text = "Обновляю…";
                             RebuildCodexAccountsPanel();
-                            await _dashboardViewModel.RefreshAsync();
+                            UsageCoordinator.Instance.SetProviderRefreshing(ProviderId.Codex, true);
+                            try
+                            {
+                                await _dashboardViewModel.RefreshAsync();
+                                SyncActiveCodexSnapshotToProfiles();
+                                RebuildCodexAccountsPanel();
+                            }
+                            finally
+                            {
+                                UsageCoordinator.Instance.SetProviderRefreshing(ProviderId.Codex, false);
+                            }
                             CodexSwitchStatus.Text = "Готово";
                         }
                         else
@@ -360,11 +967,39 @@ namespace TaskbarQuota
                             CodexSwitchStatus.Text = msg;
                         }
                     };
-                    Grid.SetColumn(btn, 1);
+                    Grid.SetColumn(btn, 3);
                     row.Children.Add(btn);
+
+                    if (!isDemo)
+                    {
+                        var ctx = new MenuFlyout();
+                        ctx.Opening += (_, _) => _isMenuFlyoutOpen = true;
+                        ctx.Closed += (_, _) => _isMenuFlyoutOpen = false;
+                        var deleteItem = new MenuFlyoutItem
+                        {
+                            Text = "Удалить профиль",
+                            Icon = new FontIcon { Glyph = "\uE74D" },
+                        };
+                        deleteItem.Click += (_, _) =>
+                        {
+                            if (CodexAccountSwitcher.RemoveProfile(targetId, out string delMsg))
+                            {
+                                CodexSwitchStatus.Text = delMsg;
+                                RebuildCodexAccountsPanel();
+                                ScheduleFlyoutBoundsUpdate();
+                            }
+                            else
+                            {
+                                CodexSwitchStatus.Text = delMsg;
+                            }
+                        };
+                        ctx.Items.Add(deleteItem);
+                        card.ContextFlyout = ctx;
+                    }
                 }
 
-                CodexAccountsList.Children.Add(row);
+                card.Child = row;
+                CodexAccountsList.Children.Add(card);
             }
         }
 
@@ -824,9 +1459,11 @@ namespace TaskbarQuota
                 int logicalH;
                 if (!_showingActivity && !_showingCost)
                 {
-                    int accCount = Math.Max(1, CodexAccountSwitcher.LoadProfiles().Count);
-                    logicalW = 286;
-                    logicalH = 62 + accCount * 42;
+                    int accCount = Math.Max(1, (DemoPreviewService.IsActive
+                        ? DemoPreviewService.GetDemoCodexProfiles()
+                        : CodexAccountSwitcher.LoadProfiles()).Count);
+                    logicalW = 376;
+                    logicalH = 102 + accCount * 54;
                 }
                 else
                 {

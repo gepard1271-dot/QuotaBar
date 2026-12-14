@@ -214,6 +214,9 @@ public static class WidgetSettingsService
         ProviderId.ClinePass => "#B084F5",
         ProviderId.Zai => "#2D6BFF",
         ProviderId.Kimi => "#1783FF",
+        ProviderId.DeepSeek => "#5786FE",
+        ProviderId.MiniMax => "#F23D6B",
+        ProviderId.OpenRouter => "#6366F1",
         _ => null,
     };
 
@@ -965,17 +968,17 @@ public static class WidgetSettingsService
         try
         {
             if (!File.Exists(WidgetDisplayModePath))
-                return WidgetDisplayMode.BarsOnly;
+                return WidgetDisplayMode.PercentagesOnly;
 
             string raw = File.ReadAllText(WidgetDisplayModePath);
             return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
                 && Enum.IsDefined(typeof(WidgetDisplayMode), value)
                 ? (WidgetDisplayMode)value
-                : WidgetDisplayMode.BarsOnly;
+                : WidgetDisplayMode.PercentagesOnly;
         }
         catch
         {
-            return WidgetDisplayMode.BarsOnly;
+            return WidgetDisplayMode.PercentagesOnly;
         }
     }
 
@@ -984,17 +987,17 @@ public static class WidgetSettingsService
         try
         {
             if (!File.Exists(WidgetDensityModePath))
-                return WidgetDensityMode.Normal;
+                return WidgetDensityMode.UltraCompact;
 
             string raw = File.ReadAllText(WidgetDensityModePath);
             return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
                 && Enum.IsDefined(typeof(WidgetDensityMode), value)
                 ? (WidgetDensityMode)value
-                : WidgetDensityMode.Normal;
+                : WidgetDensityMode.UltraCompact;
         }
         catch
         {
-            return WidgetDensityMode.Normal;
+            return WidgetDensityMode.UltraCompact;
         }
     }
 
@@ -1120,17 +1123,17 @@ public static class WidgetSettingsService
         try
         {
             if (!File.Exists(PercentageDisplayModePath))
-                return PercentageDisplayMode.Consumed;
+                return PercentageDisplayMode.Remaining;
 
             string raw = File.ReadAllText(PercentageDisplayModePath);
             return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
                 && Enum.IsDefined(typeof(PercentageDisplayMode), value)
                 ? (PercentageDisplayMode)value
-                : PercentageDisplayMode.Consumed;
+                : PercentageDisplayMode.Remaining;
         }
         catch
         {
-            return PercentageDisplayMode.Consumed;
+            return PercentageDisplayMode.Remaining;
         }
     }
 
@@ -1399,15 +1402,15 @@ public static class WidgetSettingsService
         try
         {
             if (!File.Exists(ShowAgentActivityInWidgetPath))
-                return true;
+                return false;
 
             string raw = File.ReadAllText(ShowAgentActivityInWidgetPath);
-            return !int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
-                || value != 0;
+            return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
+                && value != 0;
         }
         catch
         {
-            return true;
+            return false;
         }
     }
 
@@ -1416,15 +1419,15 @@ public static class WidgetSettingsService
         try
         {
             if (!File.Exists(EnableAgentActivityMonitoringPath))
-                return true;
+                return false;
 
             string raw = File.ReadAllText(EnableAgentActivityMonitoringPath);
-            return !int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
-                || value != 0;
+            return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
+                && value != 0;
         }
         catch
         {
-            return true;
+            return false;
         }
     }
 

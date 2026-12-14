@@ -125,6 +125,9 @@ namespace TaskbarQuota.Controls
         private DoubleAnimation? _softRefreshAnimation;
         private Storyboard? _slideStoryboard;
         private DoubleAnimation? _slideAnimation;
+        private Storyboard? _loadingStoryboard;
+        private readonly List<RotateTransform> _spinnerTransforms = new();
+        private bool _isProviderRefreshing;
 
         /// <summary>
         /// Returns the display name for the constrained taskbar widget.
@@ -183,6 +186,7 @@ namespace TaskbarQuota.Controls
             ApplyTaskbarForeground();
             RenderRows();
             WidgetSettingsService.Changed += OnWidgetSettingsChanged;
+            UsageCoordinator.Instance.ProviderRefreshingChanged += OnProviderRefreshingChanged;
             // App light/dark on the floating HUD changes ActualTheme; re-color so text never stays
             // white-on-light or dark-on-dark after a theme switch.
             ActualThemeChanged += (_, _) =>
@@ -207,6 +211,7 @@ namespace TaskbarQuota.Controls
             Unloaded += (_, _) =>
             {
                 WidgetSettingsService.Changed -= OnWidgetSettingsChanged;
+                UsageCoordinator.Instance.ProviderRefreshingChanged -= OnProviderRefreshingChanged;
                 StopAnimations();
             };
         }
@@ -249,7 +254,7 @@ namespace TaskbarQuota.Controls
 
         public void Apply(UsageResult result, bool force = false)
         {
-            if (!WidgetSettingsService.IsProviderVisible(result.Id))
+            if (!DemoPreviewService.IsActive && !WidgetSettingsService.IsProviderVisible(result.Id))
             {
                 SetActiveToolVisible(false);
                 return;
@@ -265,6 +270,7 @@ namespace TaskbarQuota.Controls
             if (providerChanged)
                 HideCodexResetCredits = false;
             _lastAppliedProvider = result.Id;
+            _isProviderRefreshing = UsageCoordinator.Instance.IsProviderRefreshing(result.Id);
             UpdateActivityStatus();
             _lastRenderSignature = signature;
             _lastResult = result;
@@ -357,6 +363,11 @@ namespace TaskbarQuota.Controls
             if (result.Id == ProviderId.Cline)
             {
                 ApplyClineCreditsDisplay(result, usage, providerChanged);
+                return;
+            }
+            if (result.Id is ProviderId.DeepSeek or ProviderId.OpenRouter)
+            {
+                ApplyDeepSeekBalanceDisplay(result, usage, providerChanged);
                 return;
             }
             if (result.Id == ProviderId.Antigravity)
@@ -734,7 +745,7 @@ namespace TaskbarQuota.Controls
                 ProviderId.OpenCode =>
                     (WidgetSettingsService.IsRowVisible(result.Id, WidgetSettingsService.RowUsage) ? 1 : 0)
                     + (WidgetSettingsService.IsRowVisible(result.Id, WidgetSettingsService.RowBalance) ? 1 : 0),
-                ProviderId.Cline => 1,
+                ProviderId.Cline or ProviderId.DeepSeek or ProviderId.OpenRouter => 1,
                 ProviderId.Antigravity => CountAntigravityRows(usage),
                 ProviderId.Copilot or ProviderId.Grok when usage.Cost is { Label: "Credits" } =>
                     CountCreditRows(result.Id, usage),
@@ -929,6 +940,31 @@ namespace TaskbarQuota.Controls
             ToolTipService.SetToolTip(this,
                 $"{WidgetTooltipTitle(result.DisplayName, result.Source)} · {usage.LoginMethod}\n" +
                 $"Credit balance: {usage.Cost?.Display ?? "--"}" +
+                WidgetUsageHistoryTooltipLine(usage.UsageHistory) +
+                StaleTooltipLine(result));
+        }
+
+        private void ApplyDeepSeekBalanceDisplay(UsageResult result, UsageSnapshot usage, bool providerChanged = false)
+        {
+            _forcePercentagesOnly = true;
+            string balanceText = usage.Cost is { } c
+                ? (string.Equals(c.Currency, "CNY", StringComparison.OrdinalIgnoreCase)
+                    ? $"¥{c.Amount:0.00}"
+                    : c.Display)
+                : "--";
+            _rows = new List<WidgetUsageRow>
+            {
+                new WidgetUsageRow("Balance", 100, balanceText, HasBar: false),
+            };
+            RenderRows();
+            AnimateRender(!_hasRevealed, providerSwitch: providerChanged);
+
+            string breakdown = string.IsNullOrWhiteSpace(usage.Primary.ResetDescription)
+                ? string.Empty
+                : $"\n{usage.Primary.ResetDescription}";
+            ToolTipService.SetToolTip(this,
+                $"{WidgetTooltipTitle(result.DisplayName, result.Source)} · API\n" +
+                $"Баланс: {balanceText}{breakdown}" +
                 WidgetUsageHistoryTooltipLine(usage.UsageHistory) +
                 StaleTooltipLine(result));
         }
@@ -1307,7 +1343,8 @@ namespace TaskbarQuota.Controls
         /// To value becomes the property's resting value, so every animation that touches Panel.Opacity has
         /// to end here or it animates away the stale-snapshot dimming applied in Apply (#21).
         /// </summary>
-        private double RestingPanelOpacity => _lastResult?.IsStale == true ? StaleOpacity : 1.0;
+        private double RestingPanelOpacity =>
+            _lastResult?.IsStale == true && !IsSingleLineLoading ? StaleOpacity : 1.0;
 
         private void AnimateVisibility(double toOpacity, double toOffset, int milliseconds)
         {
@@ -1365,6 +1402,123 @@ namespace TaskbarQuota.Controls
             _visibilityOffset = null;
             StopStoryboard(ref _softRefreshStoryboard);
             _softRefreshAnimation = null;
+            StopLoadingAnimation();
+        }
+
+        private bool IsSingleLineLoading =>
+            !DemoPreviewService.IsActive && (
+                _isProviderRefreshing
+                || _lastResult is null
+                || _lastResult.IsPending
+                || (_lastResult.IsStale && _lastResult.ObservationOrigin == UsageObservationOrigin.RestoredSnapshot));
+
+        private void OnProviderRefreshingChanged(ProviderId provider, bool refreshing)
+        {
+            if (_lastAppliedProvider != provider)
+                return;
+
+            if (!DispatcherQueue.HasThreadAccess)
+            {
+                DispatcherQueue.TryEnqueue(() => OnProviderRefreshingChanged(provider, refreshing));
+                return;
+            }
+
+            if (_isProviderRefreshing == refreshing)
+                return;
+
+            _isProviderRefreshing = refreshing;
+            Panel.Opacity = RestingPanelOpacity;
+            RenderRows();
+        }
+
+        private void StopLoadingAnimation()
+        {
+            StopStoryboard(ref _loadingStoryboard);
+            foreach (var rt in _spinnerTransforms)
+            {
+                try { rt.Angle = 0; } catch { }
+            }
+            _spinnerTransforms.Clear();
+        }
+
+        private FrameworkElement CreateLoadingSpinner(bool light)
+        {
+            var trackBrush = new SolidColorBrush(light
+                ? Color.FromArgb(48, 28, 28, 28)
+                : Color.FromArgb(55, 255, 255, 255));
+            var arcBrush = new SolidColorBrush(light
+                ? Color.FromArgb(220, 28, 28, 28)
+                : Color.FromArgb(235, 236, 240, 246));
+
+            var canvas = new Canvas { Width = 24, Height = 24 };
+
+            var track = new Ellipse
+            {
+                Width = 18,
+                Height = 18,
+                Stroke = trackBrush,
+                StrokeThickness = 2.6,
+            };
+            Canvas.SetLeft(track, 3);
+            Canvas.SetTop(track, 3);
+            canvas.Children.Add(track);
+
+            var rotate = new RotateTransform { CenterX = 12, CenterY = 12, Angle = 0 };
+            _spinnerTransforms.Add(rotate);
+
+            var arc = new Path
+            {
+                Data = ViewModels.Ui.ParseFreshGeometry("M 12,3 A 9,9 0 1 1 4.2,16.5"),
+                Stroke = arcBrush,
+                StrokeThickness = 2.8,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                RenderTransform = rotate,
+            };
+            canvas.Children.Add(arc);
+
+            return new Viewbox
+            {
+                Width = 13,
+                Height = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(3, 1, 2, 0),
+                Child = canvas,
+            };
+        }
+
+        private void StartSpinnerAnimations()
+        {
+            StopStoryboard(ref _loadingStoryboard);
+            if (_spinnerTransforms.Count == 0)
+                return;
+
+            try
+            {
+                var sb = new Storyboard();
+                foreach (var rotate in _spinnerTransforms)
+                {
+                    var spin = new DoubleAnimation
+                    {
+                        From = 0,
+                        To = 360,
+                        Duration = new Duration(TimeSpan.FromMilliseconds(820)),
+                        RepeatBehavior = RepeatBehavior.Forever,
+                        EnableDependentAnimation = true,
+                    };
+                    Storyboard.SetTarget(spin, rotate);
+                    Storyboard.SetTargetProperty(spin, "Angle");
+                    sb.Children.Add(spin);
+                }
+
+                _loadingStoryboard = sb;
+                sb.Begin();
+            }
+            catch (Exception ex)
+            {
+                StopLoadingAnimation();
+                TaskbarQuota.Diagnostics.Log.Warning(ex, "[widget] spinner animation skipped");
+            }
         }
 
         private static void StopStoryboard(ref Storyboard? storyboard)
@@ -1404,6 +1558,8 @@ namespace TaskbarQuota.Controls
             if (row.WindowMinutes == 10080)
                 return "W";
             var lbl = row.Label ?? string.Empty;
+            if (lbl.Equals("Balance", StringComparison.OrdinalIgnoreCase))
+                return string.Empty;
             if (lbl.Contains("5h", StringComparison.OrdinalIgnoreCase) || lbl.Contains("Session", StringComparison.OrdinalIgnoreCase))
                 return "5H";
             if (lbl.Contains("Week", StringComparison.OrdinalIgnoreCase) || lbl.Contains("7d", StringComparison.OrdinalIgnoreCase))
@@ -1469,10 +1625,12 @@ namespace TaskbarQuota.Controls
             var sepBrush = new SolidColorBrush(light ? Color.FromArgb(120, 30, 36, 48) : Color.FromArgb(145, 148, 163, 184));
             var ff = new FontFamily("Segoe UI Variable Text");
 
-            int shown = Math.Min(rows.Count, 3);
+            StopLoadingAnimation();
+            bool loading = IsSingleLineLoading;
+            int shown = loading ? Math.Max(2, Math.Min(rows.Count, 3)) : Math.Min(rows.Count, 3);
             for (int i = 0; i < shown; i++)
             {
-                var row = rows[i];
+                var row = i < rows.Count ? rows[i] : null;
                 if (i > 0)
                 {
                     strip.Children.Add(new TextBlock
@@ -1487,7 +1645,9 @@ namespace TaskbarQuota.Controls
                     });
                 }
 
-                string tag = SingleLineShortTag(row, i);
+                string tag = row is not null
+                    ? SingleLineShortTag(row, i)
+                    : (i == 0 ? "5H" : "W");
                 if (!string.IsNullOrEmpty(tag))
                 {
                     strip.Children.Add(new TextBlock
@@ -1502,13 +1662,21 @@ namespace TaskbarQuota.Controls
                     });
                 }
 
+                if (loading || row is null)
+                {
+                    strip.Children.Add(CreateLoadingSpinner(light));
+                    continue;
+                }
+
                 strip.Children.Add(new TextBlock
                 {
                     Text = row.Value,
                     FontFamily = ff,
                     FontSize = 13.5,
                     FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-                    Foreground = SingleLinePercentBrush(row.Percent, light),
+                    Foreground = row.HasBar
+                        ? SingleLinePercentBrush(row.Percent, light)
+                        : new SolidColorBrush(light ? Color.FromArgb(255, 16, 138, 88) : Color.FromArgb(255, 52, 211, 153)),
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 5, 0),
                 });
@@ -1532,20 +1700,30 @@ namespace TaskbarQuota.Controls
             Grid.SetRowSpan(strip, MaxRowsPerGroup);
             Grid.SetColumn(strip, 1);
             Panel.Children.Add(strip);
+            if (loading)
+                StartSpinnerAnimations();
         }
 
         private int CalculateSingleLineWidth(IReadOnlyList<WidgetUsageRow> rows)
         {
             double total = 24 + 6 + 4 + 6 + 6; // icon + col spacing + root padding + safety slack
-            int shown = Math.Min(rows.Count, 3);
+            bool loading = IsSingleLineLoading;
+            int shown = loading ? Math.Max(2, Math.Min(rows.Count, 3)) : Math.Min(rows.Count, 3);
             for (int i = 0; i < shown; i++)
             {
-                var row = rows[i];
+                var row = i < rows.Count ? rows[i] : null;
                 if (i > 0)
                     total += MeasureTextWidth("|", 13) + 14;
-                string tag = SingleLineShortTag(row, i);
+                string tag = row is not null
+                    ? SingleLineShortTag(row, i)
+                    : (i == 0 ? "5H" : "W");
                 if (!string.IsNullOrEmpty(tag))
                     total += MeasureTextWidth(tag, 13) + 4;
+                if (loading || row is null)
+                {
+                    total += 18; // 13px spinner + 5px horizontal margin
+                    continue;
+                }
                 total += MeasureTextWidth(row.Value, 14) + 6;
                 string resetText = FormatRussianReset(row.ResetDescription);
                 if (!string.IsNullOrEmpty(resetText))
